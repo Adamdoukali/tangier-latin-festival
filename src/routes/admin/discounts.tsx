@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
 import {
   Tag,
   Plus,
@@ -38,6 +39,7 @@ export const Route = createFileRoute("/admin/discounts")({
 });
 
 function AdminDiscounts() {
+  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [discounts, setDiscounts] = useState<DiscountCode[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [search, setSearch] = useState("");
@@ -304,9 +306,11 @@ function AdminDiscounts() {
       </div>
 
       {/* Codes de réduction Table */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-600">
+      <div className="space-y-1.5">
+        <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement réductions" />
+        <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <div ref={tableContainerRef} className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/70 text-slate-500 font-medium border-b border-slate-200/80">
               <tr>
                 <th className="px-5 py-2.5">Code</th>
@@ -469,6 +473,7 @@ function AdminDiscounts() {
           </table>
         </div>
       </div>
+    </div>
 
       {/* Modal Form */}
       {showModal && (

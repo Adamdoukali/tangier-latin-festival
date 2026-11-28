@@ -646,9 +646,9 @@ function AdminTourismPage() {
       </div>
 
       {/* Main Table Area */}
-      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs">
         {/* Filter Bar & Tabs */}
-        <div className="p-3.5 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row items-center justify-between gap-3">
+        <div className="p-3.5 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex flex-col md:flex-row items-center justify-between gap-3">
           {/* Destination Tabs */}
           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg w-full md:w-auto overflow-x-auto">
             <button
@@ -721,9 +721,9 @@ function AdminTourismPage() {
             </p>
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 p-3.5 pt-2">
             <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement excursions" />
-            <div ref={tableContainerRef} className="overflow-x-auto">
+            <div ref={tableContainerRef} className="overflow-x-auto rounded-b-xl">
               <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/75 text-slate-500">
