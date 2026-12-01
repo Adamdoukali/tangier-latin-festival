@@ -2934,10 +2934,31 @@ export function packRoomCategory(
 
   // 0. Excursions / tourism (Asilah, Chefchaouen, Tangier tour)
   if (
-    /asilah|asella|chefchaouen|chaouen|chawan|excursion|tourisme|tourism/i.test(combined) ||
-    (typeof packOrName === "object" && packOrName && isTourismBooking(packOrName as any))
+    /asilah|asella|chefchaouen|chaouen|chawan|excursion|tourisme|tourism|tangier\s*tour|tour\s*tangier|tanger\s*tour|visite/i.test(
+      combined,
+    ) ||
+    isTourismBooking({
+      packId: typeof packOrName === "object" && packOrName ? packOrName.id : "",
+      packName: combined,
+    })
   ) {
     return "excursion";
+  }
+
+  // 0b. Standalone festival passes without accommodation (Full Pass, Couple Pass, Party Pass, Day Pass)
+  const sanitizedForHotel = combined
+    .replace(/without\s*accommodation|sans\s*h[eé]bergement|sin\s*alojamiento/gi, "")
+    .trim();
+  const hasHotelOrRoomWords =
+    /hotel|room|chambre|nuit|night|h[eé]bergement|alojamiento|single|double|triple|quad/i.test(
+      sanitizedForHotel,
+    );
+  const looksLikePassOnly =
+    /full\s*pass|party\s*pass|day\s*pass|couple\s*pass|pass\s*complet|without\s*accommodation|sans\s*h[eé]bergement|sin\s*alojamiento/i.test(
+      combined,
+    ) || /\bpass\b/i.test(category);
+  if (!hasHotelOrRoomWords && looksLikePassOnly) {
+    return "fullpass";
   }
 
   // 1. 3+ guests or triple/quad/special -> assign to double room
@@ -3795,6 +3816,7 @@ export function collaboratorMissionProgress(
         isConfirmedBooking(booking) &&
         booking.source !== "invite" &&
         !isTourismBooking(booking) &&
+        packRoomCategory(booking.packName, booking.numPeople) !== "excursion" &&
         !isTransferBooking(booking),
     )
     .reduce((sum, booking) => sum + (booking.numPeople || 1), 0);
@@ -4009,7 +4031,8 @@ export function collaboratorCommission(
     const totalPeopleInBooking = b.numPeople || 1;
 
     // Special rule for Tourism Excursions: fixed €5 per person commission
-    if (isTourismBooking(b)) {
+    const pack = packs.find((x) => x.id === b.packId);
+    if (isTourismBooking(b) || packRoomCategory(pack || b.packName, totalPeopleInBooking) === "excursion") {
       const commValue = 5 * totalPeopleInBooking;
       return { ...acc, eur: acc.eur + commValue };
     }
@@ -4040,7 +4063,6 @@ export function collaboratorCommission(
       const overrideVal = disc.commissionOverride;
       const type = disc.commissionType ?? "fixed";
       if (type === "percent") {
-        const pack = packs.find((x) => x.id === b.packId);
         const { amount, currency } = bookingUnitPrice(b, pack);
         const perPersonDiscount = (b.discountAmount || 0) / totalPeopleInBooking;
         const netPerPerson = Math.max(0, amount - perPersonDiscount);
@@ -4060,14 +4082,12 @@ export function collaboratorCommission(
 
     // Standard collaborator commission calculation
     if ((c.commissionType ?? "percent") === "per_person") {
-      const pack = packs.find((x) => x.id === b.packId);
-      const cat = packRoomCategory(pack?.name ?? b.packName);
+      const cat = packRoomCategory(pack || b.packName, totalPeopleInBooking);
       const rate = perPersonRate(c, cat);
       const amount = Math.round(rate * commissionablePeople * 100) / 100;
       return cur === "MAD" ? { ...acc, mad: acc.mad + amount } : { ...acc, eur: acc.eur + amount };
     } else {
       const pct = (c.commission ?? 0) / 100;
-      const pack = packs.find((x) => x.id === b.packId);
       const { amount, currency } = bookingUnitPrice(b, pack);
       const perPersonDiscount = (b.discountAmount || 0) / totalPeopleInBooking;
       const netPerPerson = Math.max(0, amount - perPersonDiscount);
@@ -4213,8 +4233,17 @@ export async function getCollaboratorStats(): Promise<CollaboratorStats[]> {
       const p = packs.find((x) => x.id === b.packId);
       return packRoomCategory(p || b.packName, b.numPeople);
     };
+    const isExcursion = (b: Booking) => isTourismBooking(b) || catOf(b) === "excursion";
 
-    // Detailed passes breakdown
+    const myFestivalConfirmed = myConfirmedBookings.filter((b) => !isExcursion(b));
+    const myFestivalPending = myPendingBookings.filter((b) => !isExcursion(b));
+    const myFestivalNonDeclined = myNonDeclined.filter((b) => !isExcursion(b));
+
+    const myExcursionConfirmed = myConfirmedBookings.filter(isExcursion);
+    const myExcursionPending = myPendingBookings.filter(isExcursion);
+    const myExcursionNonDeclined = myNonDeclined.filter(isExcursion);
+
+    // Detailed passes breakdown (standalone festival passes only — never excursions or hotel rooms)
     const passDetailsMap = new Map<
       string,
       {
@@ -4228,12 +4257,8 @@ export async function getCollaboratorStats(): Promise<CollaboratorStats[]> {
       }
     >();
 
-    for (const b of myNonDeclined) {
-      const isPass =
-        !isTourismBooking(b) &&
-        (catOf(b) === "fullpass" ||
-          (b.packName || "").toLowerCase().includes("pass") ||
-          (packs.find((p) => p.id === b.packId)?.category || "").toLowerCase().includes("pass"));
+    for (const b of myFestivalNonDeclined) {
+      const isPass = catOf(b) === "fullpass";
 
       if (isPass) {
         const p = packs.find((x) => x.id === b.packId);
@@ -4278,7 +4303,7 @@ export async function getCollaboratorStats(): Promise<CollaboratorStats[]> {
     const allPassesCount = passesDetail.reduce((s, p) => s + p.totalCount, 0);
     const pendingPassesCount = passesDetail.reduce((s, p) => s + p.pendingCount, 0);
 
-    // Detailed excursions breakdown
+    // Detailed excursions breakdown (kept separate from festival tickets and passes)
     const excursionDetailsMap = new Map<
       string,
       {
@@ -4289,40 +4314,37 @@ export async function getCollaboratorStats(): Promise<CollaboratorStats[]> {
       }
     >();
 
-    for (const b of myNonDeclined) {
-      const isExcursion = isTourismBooking(b) || catOf(b) === "excursion";
-      if (isExcursion) {
-        let rawName = b.packName || "Excursion";
-        if (rawName.toLowerCase().includes("asilah") || rawName.toLowerCase().includes("asella")) {
-          rawName = "Asilah";
-        } else if (rawName.toLowerCase().includes("chefchaouen") || rawName.toLowerCase().includes("chaouen") || rawName.toLowerCase().includes("chawan")) {
-          rawName = "Chefchaouen";
-        } else if (rawName.toLowerCase().includes("tangier") || rawName.toLowerCase().includes("tanger")) {
-          rawName = "Tanger";
-        } else {
-          rawName = rawName.replace(/^tourism:\s*/i, "").split("(")[0].trim() || "Excursion";
-        }
-
-        const count = b.numPeople || 1;
-        const isConf = isConfirmedBooking(b);
-        const isPend = b.status === "pending";
-
-        const entry = excursionDetailsMap.get(rawName) || {
-          tourName: rawName,
-          confirmedCount: 0,
-          pendingCount: 0,
-          totalCount: 0,
-        };
-
-        if (isConf) {
-          entry.confirmedCount += count;
-        } else if (isPend) {
-          entry.pendingCount += count;
-        }
-        entry.totalCount += count;
-
-        excursionDetailsMap.set(rawName, entry);
+    for (const b of myExcursionNonDeclined) {
+      let rawName = b.packName || "Excursion";
+      if (rawName.toLowerCase().includes("asilah") || rawName.toLowerCase().includes("asella")) {
+        rawName = "Asilah";
+      } else if (rawName.toLowerCase().includes("chefchaouen") || rawName.toLowerCase().includes("chaouen") || rawName.toLowerCase().includes("chawan")) {
+        rawName = "Chefchaouen";
+      } else if (rawName.toLowerCase().includes("tangier") || rawName.toLowerCase().includes("tanger")) {
+        rawName = "Tanger";
+      } else {
+        rawName = rawName.replace(/^tourism:\s*/i, "").split("(")[0].trim() || "Excursion";
       }
+
+      const count = b.numPeople || 1;
+      const isConf = isConfirmedBooking(b);
+      const isPend = b.status === "pending";
+
+      const entry = excursionDetailsMap.get(rawName) || {
+        tourName: rawName,
+        confirmedCount: 0,
+        pendingCount: 0,
+        totalCount: 0,
+      };
+
+      if (isConf) {
+        entry.confirmedCount += count;
+      } else if (isPend) {
+        entry.pendingCount += count;
+      }
+      entry.totalCount += count;
+
+      excursionDetailsMap.set(rawName, entry);
     }
 
     const excursionsDetail = Array.from(excursionDetailsMap.values()).sort(
@@ -4333,26 +4355,26 @@ export async function getCollaboratorStats(): Promise<CollaboratorStats[]> {
       collaborator: c,
       invitesIssued: myInvites.length,
       invitesRedeemed: myInvites.filter((i) => i.used).length,
-      bookings: myConfirmedBookings.length,
-      ticketsSold: myConfirmedBookings.reduce((s, b) => s + (b.numPeople || 1), 0),
-      singleRooms: myConfirmedBookings.filter((b) => catOf(b) === "single").length,
-      doubleRooms: myConfirmedBookings.filter((b) => catOf(b) === "double").length,
-      fullPass: myConfirmedBookings.filter((b) => !isTourismBooking(b) && catOf(b) === "fullpass").length,
-      excursions: myConfirmedBookings
-        .filter((b) => isTourismBooking(b) || catOf(b) === "excursion")
+      bookings: myFestivalConfirmed.length,
+      ticketsSold: myFestivalConfirmed.reduce((s, b) => s + (b.numPeople || 1), 0),
+      singleRooms: myFestivalConfirmed.filter((b) => catOf(b) === "single").length,
+      doubleRooms: myFestivalConfirmed.filter((b) => catOf(b) === "double").length,
+      fullPass: myFestivalConfirmed
+        .filter((b) => catOf(b) === "fullpass")
         .reduce((s, b) => s + (b.numPeople || 1), 0),
+      excursions: myExcursionConfirmed.reduce((s, b) => s + (b.numPeople || 1), 0),
       excursionsDetail,
       passesDetail,
       allPassesCount,
       pendingPassesCount,
-      pendingBookings: myPendingBookings.length,
-      pendingTicketsSold: myPendingBookings.reduce((s, b) => s + (b.numPeople || 1), 0),
-      pendingSingleRooms: myPendingBookings.filter((b) => catOf(b) === "single").length,
-      pendingDoubleRooms: myPendingBookings.filter((b) => catOf(b) === "double").length,
-      pendingFullPass: myPendingBookings.filter((b) => !isTourismBooking(b) && catOf(b) === "fullpass").length,
-      pendingExcursions: myPendingBookings
-        .filter((b) => isTourismBooking(b) || catOf(b) === "excursion")
+      pendingBookings: myFestivalPending.length,
+      pendingTicketsSold: myFestivalPending.reduce((s, b) => s + (b.numPeople || 1), 0),
+      pendingSingleRooms: myFestivalPending.filter((b) => catOf(b) === "single").length,
+      pendingDoubleRooms: myFestivalPending.filter((b) => catOf(b) === "double").length,
+      pendingFullPass: myFestivalPending
+        .filter((b) => catOf(b) === "fullpass")
         .reduce((s, b) => s + (b.numPeople || 1), 0),
+      pendingExcursions: myExcursionPending.reduce((s, b) => s + (b.numPeople || 1), 0),
       revenue,
       pendingRevenue,
       commission: earned,
@@ -4381,10 +4403,19 @@ export function getRememberedReferral(): string | null {
 export async function getStats() {
   const [bookings, packs] = await Promise.all([getBookings(), getPacks()]);
 
-  const totalBookings = bookings.length;
-  const pendingBookings = bookings.filter((b) => b.status === "pending").length;
-  const confirmedBookings = bookings.filter((b) => b.status === "confirmed").length;
-  const checkedIn = bookings.filter((b) => b.status === "checked-in").length;
+  const festivalBookings = bookings.filter((b) => {
+    const pack = packs.find((p) => p.id === b.packId);
+    return (
+      !isTourismBooking(b) &&
+      !isTransferBooking(b) &&
+      packRoomCategory(pack || b.packName, b.numPeople) !== "excursion"
+    );
+  });
+
+  const totalBookings = festivalBookings.length;
+  const pendingBookings = festivalBookings.filter((b) => b.status === "pending").length;
+  const confirmedBookings = festivalBookings.filter((b) => b.status === "confirmed").length;
+  const checkedIn = festivalBookings.filter((b) => b.status === "checked-in").length;
 
   // Split by the currency each pack is priced in — only confirmed bookings count.
   const totalRevenue = salesOf(

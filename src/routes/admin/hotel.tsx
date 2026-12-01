@@ -32,6 +32,8 @@ import {
   setClientArtistStatus,
   roomNumberColumnReady,
   roomTypeColumnReady,
+  isTourismBooking,
+  isTransferBooking,
   ROOM_TYPES,
   type Booking,
   type Pack,
@@ -164,6 +166,7 @@ function AdminHotel() {
 
   // Rooms only (single + double), confirmed/checked-in by default
   const rooms = bookings
+    .filter((b) => !isTourismBooking(b) && !isTransferBooking(b))
     .filter((b) =>
       includePending
         ? b.status !== "declined"

@@ -39,6 +39,7 @@ import {
   guestOrigin,
   isTourismBooking,
   isTransferBooking,
+  packRoomCategory,
   bookingAmountDueMad,
   paymentStatusFor,
   formatMad,
@@ -177,7 +178,14 @@ function AdminPayments() {
   const rows = useMemo<Row[]>(() => {
     return bookings
       .filter((b) => guestOrigin(b) === "morocco")
-      .filter((b) => !isTourismBooking(b) && !isTransferBooking(b))
+      .filter((b) => {
+        const pack = packs.find((p) => p.id === b.packId);
+        return (
+          !isTourismBooking(b) &&
+          !isTransferBooking(b) &&
+          packRoomCategory(pack || b.packName, b.numPeople) !== "excursion"
+        );
+      })
       .filter((b) => showDeclined || b.status !== "declined")
       .map((b) => {
         const pack = packs.find((p) => p.id === b.packId);

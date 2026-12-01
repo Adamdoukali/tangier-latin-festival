@@ -30,6 +30,7 @@ import {
   formatForPartner,
   partnerCurrency,
   moneyIn,
+  isTransferBooking,
   type Booking,
   type Pack,
   type Collaborator,
@@ -79,18 +80,23 @@ function AdminDashboard() {
         return packRoomCategory(p || b.packName, b.numPeople);
       };
       const live = bookings.filter((b) => isConfirmedBooking(b));
-      setLiveBookings(live);
+      const liveFestivalAndExcursions = live.filter((b) => !isTransferBooking(b));
+      setLiveBookings(liveFestivalAndExcursions);
       setAllPacks(packs);
       setCollaborators(collabs);
 
-      const clientList = getClients(live, packs, collabs);
+      const clientList = getClients(liveFestivalAndExcursions, packs, collabs);
       setAllClients(clientList);
 
       setRoomCounts({
-        double: live.filter((b) => catOf(b) === "double").length,
-        single: live.filter((b) => catOf(b) === "single").length,
-        fullpass: live.filter((b) => !isTourismBooking(b) && catOf(b) === "fullpass").length,
-        excursion: live.filter((b) => isTourismBooking(b) || catOf(b) === "excursion").length,
+        double: liveFestivalAndExcursions.filter((b) => catOf(b) === "double").length,
+        single: liveFestivalAndExcursions.filter((b) => catOf(b) === "single").length,
+        fullpass: liveFestivalAndExcursions
+          .filter((b) => !isTourismBooking(b) && catOf(b) === "fullpass")
+          .reduce((s, b) => s + (b.numPeople || 1), 0),
+        excursion: liveFestivalAndExcursions
+          .filter((b) => isTourismBooking(b) || catOf(b) === "excursion")
+          .reduce((s, b) => s + (b.numPeople || 1), 0),
       });
       setRecentBookings(
         bookings
@@ -133,7 +139,7 @@ function AdminDashboard() {
       iconCls: "bg-cyan-100 text-cyan-700 border-cyan-200/60",
     },
     {
-      label: "Excursions (Asilah / Chaouen)",
+      label: "Excursions (Tanger / Asilah / Chaouen)",
       value: roomCounts.excursion,
       icon: Compass,
       cardCls: "border-teal-200 bg-teal-50/40 hover:border-teal-300",
@@ -214,8 +220,10 @@ function AdminDashboard() {
         const catOfClient = (c: ClientGuest) => {
           const b = liveBookings.find((x) => x.id === c.bookingId);
           if (b && isTourismBooking(b)) return "excursion";
-          const p = allPacks.find((x) => x.id === c.packName || x.name === c.packName);
-          return packRoomCategory(p || c.packName, 1);
+          const p = allPacks.find(
+            (x) => (b && x.id === b.packId) || x.id === c.packName || x.name === c.packName,
+          );
+          return packRoomCategory(p || c.packName, b?.numPeople ?? 1);
         };
         const rowsData = [
           {
@@ -363,6 +371,7 @@ function AdminDashboard() {
                   <th className="px-5 py-2.5 text-right font-medium">Chambres ind.</th>
                   <th className="px-5 py-2.5 text-right font-medium">Chambres doubles</th>
                   <th className="px-5 py-2.5 text-right font-medium">Pass complet</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Excursions</th>
                   <th className="px-5 py-2.5 text-right font-medium">Billets vendus</th>
                   <th className="px-5 py-2.5 text-right font-medium">Ventes</th>
                   <th className="px-5 py-2.5 text-right font-medium">Commission</th>
@@ -380,6 +389,7 @@ function AdminDashboard() {
                     <td className="px-5 py-3 text-right text-slate-700 tabular-nums">{cs.singleRooms}</td>
                     <td className="px-5 py-3 text-right text-slate-700 tabular-nums">{cs.doubleRooms}</td>
                     <td className="px-5 py-3 text-right text-slate-700 tabular-nums">{cs.fullPass}</td>
+                    <td className="px-5 py-3 text-right text-teal-700 font-medium tabular-nums">{cs.excursions || 0}</td>
                     <td className="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">{cs.ticketsSold}</td>
                     <td className="px-5 py-3 text-right whitespace-nowrap text-slate-900 tabular-nums font-medium">
                       {formatForPartner(cs.revenue, cs.collaborator)}
@@ -409,6 +419,9 @@ function AdminDashboard() {
                   </td>
                   <td className="px-5 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                     {collabStats.reduce((s, c) => s + c.fullPass, 0)}
+                  </td>
+                  <td className="px-5 py-2.5 text-right font-semibold text-teal-700 tabular-nums">
+                    {collabStats.reduce((s, c) => s + (c.excursions || 0), 0)}
                   </td>
                   <td className="px-5 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                     {collabStats.reduce((s, c) => s + c.ticketsSold, 0)}

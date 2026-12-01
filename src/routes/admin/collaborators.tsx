@@ -276,7 +276,12 @@ function AdminCollaborators() {
     setLangReady(langOk);
     setMissionReady(missionOk);
     setRatesReady(ratesOk);
-    setStats(s.sort((a, b) => b.ticketsSold - a.ticketsSold));
+    setStats(
+      s.sort(
+        (a, b) =>
+          b.ticketsSold - a.ticketsSold || (b.excursions || 0) - (a.excursions || 0),
+      ),
+    );
     setBookings(b);
     setPacks(p);
     setLoading(false);
@@ -488,7 +493,7 @@ function AdminCollaborators() {
     { eur: 0, mad: 0 },
   );
   const totalConfirmedPasses = stats.reduce((sum, s) => sum + s.fullPass, 0);
-  const totalPendingPasses = stats.reduce((sum, s) => sum + (s.pendingPassesCount || 0), 0);
+  const totalPendingPasses = stats.reduce((sum, s) => sum + (s.pendingFullPass || 0), 0);
   const totalConfirmedExcursions = stats.reduce((sum, s) => sum + (s.excursions || 0), 0);
   const totalPendingExcursions = stats.reduce((sum, s) => sum + (s.pendingExcursions || 0), 0);
 
@@ -511,7 +516,7 @@ function AdminCollaborators() {
       </div>
 
       {/* Summary Cards - rich partner colors */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
         <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-4 shadow-xs hover:border-violet-300 transition-colors">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-violet-900">Partenaires</p>
@@ -542,7 +547,28 @@ function AdminCollaborators() {
             )}
           </p>
           <p className="text-[11px] text-blue-600 mt-1">
-            {totalConfirmedPasses} pass · {totalConfirmedExcursions} excursion{totalConfirmedExcursions > 1 ? "s" : ""}
+            {totalConfirmedPasses} pass
+            {totalPendingPasses > 0 ? ` (+${totalPendingPasses} att.)` : ""} · Chambres & Pass
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4 shadow-xs hover:border-teal-300 transition-colors">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-teal-900">Excursions</p>
+            <div className="h-7 w-7 rounded-lg bg-teal-100 grid place-items-center text-teal-700">
+              <Compass className="h-4 w-4" />
+            </div>
+          </div>
+          <p className="mt-1.5 text-2xl font-bold tracking-tight text-teal-950 tabular-nums">
+            {totalConfirmedExcursions}
+            {totalPendingExcursions > 0 && (
+              <span className="text-xs font-bold text-amber-700 ml-1.5">
+                (+{totalPendingExcursions} att.)
+              </span>
+            )}
+          </p>
+          <p className="text-[11px] text-teal-700 mt-1">
+            Excursions séparées des billets
           </p>
         </div>
 
@@ -570,7 +596,8 @@ function AdminCollaborators() {
             {formatMoneyPair(totalPendingRevenue)}
           </p>
           <p className="text-[11px] text-amber-600 mt-1">
-            {totalPendingTickets} billet(s) en attente
+            {totalPendingTickets} billet(s)
+            {totalPendingExcursions > 0 ? ` · ${totalPendingExcursions} excursion(s)` : ""} en attente
           </p>
         </div>
       </div>
@@ -845,89 +872,45 @@ function AdminCollaborators() {
                           )}
                         </td>
                         <td className="px-5 py-3 text-right">
-                          <div className="flex flex-col items-end">
-                            <div className="flex items-center gap-1.5 justify-end">
-                              <span className="text-gray-900 font-bold">{s.fullPass || s.allPassesCount}</span>
-                              {s.pendingPassesCount > 0 && (
-                                <span
-                                  className="text-amber-600 font-semibold text-xs"
-                                  title={`${s.pendingPassesCount} pass avec paiement en attente`}
-                                >
-                                  (+{s.pendingPassesCount} att.)
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openDetailsModal({ collaborator: c, ...s }, "passes")}
-                                className="p-1 rounded text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
-                                title="Voir tous les pass en détail"
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <span className="text-gray-900 font-bold">{s.fullPass}</span>
+                            {s.pendingFullPass > 0 && (
+                              <span
+                                className="text-amber-600 font-semibold text-xs"
+                                title={`${s.pendingFullPass} pass avec paiement en attente`}
                               >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            {/* Itemized Pass Breakdown */}
-                            {s.passesDetail && s.passesDetail.length > 0 && (
-                              <div className="mt-1 flex flex-col items-end gap-1">
-                                {s.passesDetail.map((p, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="inline-flex items-center gap-1 rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-700"
-                                    title={`${p.packName} : ${p.confirmedCount} confirmé(s), ${p.pendingCount} en attente`}
-                                  >
-                                    <span className="font-semibold text-slate-900">{p.packName}:</span>
-                                    <span>{p.confirmedCount}</span>
-                                    {p.pendingCount > 0 && (
-                                      <span className="text-amber-600 font-semibold">
-                                        (+{p.pendingCount})
-                                      </span>
-                                    )}
-                                  </span>
-                                ))}
-                              </div>
+                                (+{s.pendingFullPass} att.)
+                              </span>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => openDetailsModal({ collaborator: c, ...s }, "passes")}
+                              className="p-1 rounded text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
+                              title="Voir tous les pass en détail"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </td>
                         <td className="px-5 py-3 text-right">
-                          <div className="flex flex-col items-end">
-                            <div className="flex items-center gap-1.5 justify-end">
-                              <span className="text-teal-900 font-bold">{s.excursions || 0}</span>
-                              {(s.pendingExcursions || 0) > 0 && (
-                                <span
-                                  className="text-amber-600 font-semibold text-xs"
-                                  title={`${s.pendingExcursions} excursion(s) avec paiement en attente`}
-                                >
-                                  (+{s.pendingExcursions} att.)
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openDetailsModal({ collaborator: c, ...s }, "excursions")}
-                                className="p-1 rounded text-gray-400 hover:text-teal-600 hover:bg-teal-50 transition cursor-pointer"
-                                title="Voir les excursions de ce collaborateur en détail"
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <span className="text-teal-900 font-bold">{s.excursions || 0}</span>
+                            {(s.pendingExcursions || 0) > 0 && (
+                              <span
+                                className="text-amber-600 font-semibold text-xs"
+                                title={`${s.pendingExcursions} excursion(s) avec paiement en attente`}
                               >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            {/* Itemized Excursion Breakdown */}
-                            {s.excursionsDetail && s.excursionsDetail.length > 0 && (
-                              <div className="mt-1 flex flex-col items-end gap-1">
-                                {s.excursionsDetail.map((e, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="inline-flex items-center gap-1 rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] text-teal-800"
-                                    title={`${e.tourName} : ${e.confirmedCount} confirmé(s), ${e.pendingCount} en attente`}
-                                  >
-                                    <span className="font-semibold text-teal-950">{e.tourName}:</span>
-                                    <span>{e.confirmedCount}</span>
-                                    {e.pendingCount > 0 && (
-                                      <span className="text-amber-600 font-semibold">
-                                        (+{e.pendingCount})
-                                      </span>
-                                    )}
-                                  </span>
-                                ))}
-                              </div>
+                                (+{s.pendingExcursions} att.)
+                              </span>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => openDetailsModal({ collaborator: c, ...s }, "excursions")}
+                              className="p-1 rounded text-gray-400 hover:text-teal-600 hover:bg-teal-50 transition cursor-pointer"
+                              title="Voir les excursions de ce collaborateur en détail"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </td>
                         <td className="px-5 py-3 text-right font-medium text-gray-800">
@@ -1478,7 +1461,7 @@ function AdminCollaborators() {
             </div>
 
             {/* Partner Financial Overview */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-5 bg-slate-50 border-b border-gray-200">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-5 bg-slate-50 border-b border-gray-200">
               <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-xs">
                 <span className="text-[11px] font-semibold text-gray-500 uppercase">
                   Billets vendus
@@ -1488,6 +1471,19 @@ function AdminCollaborators() {
                   {selectedCollabForDetails.pendingTicketsSold > 0 && (
                     <span className="text-xs font-semibold text-amber-600 ml-1.5">
                       (+{selectedCollabForDetails.pendingTicketsSold} att.)
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="bg-white p-3 rounded-xl border border-teal-200 shadow-xs">
+                <span className="text-[11px] font-semibold text-teal-700 uppercase">
+                  Excursions
+                </span>
+                <p className="text-xl font-bold text-teal-800 mt-1">
+                  {selectedCollabForDetails.excursions || 0}
+                  {(selectedCollabForDetails.pendingExcursions || 0) > 0 && (
+                    <span className="text-xs font-semibold text-amber-600 ml-1.5">
+                      (+{selectedCollabForDetails.pendingExcursions} att.)
                     </span>
                   )}
                 </p>
@@ -1590,19 +1586,16 @@ function AdminCollaborators() {
                 >
                   Tous les Pass (
                   {
-                    bookings.filter(
-                      (b) =>
+                    bookings.filter((b) => {
+                      const p = packs.find((x) => x.id === b.packId);
+                      return (
                         b.collaboratorId === selectedCollabForDetails.collaborator.id &&
                         !isTransferBooking(b) &&
                         !isTourismBooking(b) &&
-                        packRoomCategory(packs.find((p) => p.id === b.packId) || b.packName, b.numPeople) !== "excursion" &&
                         b.status !== "declined" &&
-                        ((b.packName || "").toLowerCase().includes("pass") ||
-                          packRoomCategory(
-                            packs.find((p) => p.id === b.packId) || b.packName,
-                            b.numPeople,
-                          ) === "fullpass"),
-                    ).length
+                        packRoomCategory(p || b.packName, b.numPeople) === "fullpass"
+                      );
+                    }).length
                   }
                   )
                 </button>
@@ -1617,17 +1610,16 @@ function AdminCollaborators() {
                   <Compass className="h-3 w-3" />
                   Excursions (
                   {
-                    bookings.filter(
-                      (b) =>
+                    bookings.filter((b) => {
+                      const p = packs.find((x) => x.id === b.packId);
+                      return (
                         b.collaboratorId === selectedCollabForDetails.collaborator.id &&
                         !isTransferBooking(b) &&
                         b.status !== "declined" &&
                         (isTourismBooking(b) ||
-                          packRoomCategory(
-                            packs.find((p) => p.id === b.packId) || b.packName,
-                            b.numPeople,
-                          ) === "excursion"),
-                    ).length
+                          packRoomCategory(p || b.packName, b.numPeople) === "excursion")
+                      );
+                    }).length
                   }
                   )
                 </button>
@@ -1689,18 +1681,14 @@ function AdminCollaborators() {
                       b.status !== "declined",
                   )
                   .filter((b) => {
+                    const p = packs.find((x) => x.id === b.packId);
                     if (detailsTab === "passes") {
-                      const p = packs.find((x) => x.id === b.packId);
                       return (
                         !isTourismBooking(b) &&
-                        packRoomCategory(p || b.packName, b.numPeople) !== "excursion" &&
-                        ((b.packName || "").toLowerCase().includes("pass") ||
-                          packRoomCategory(p || b.packName, b.numPeople) === "fullpass" ||
-                          (p?.category || "").toLowerCase().includes("pass"))
+                        packRoomCategory(p || b.packName, b.numPeople) === "fullpass"
                       );
                     }
                     if (detailsTab === "excursions") {
-                      const p = packs.find((x) => x.id === b.packId);
                       return (
                         isTourismBooking(b) ||
                         packRoomCategory(p || b.packName, b.numPeople) === "excursion"

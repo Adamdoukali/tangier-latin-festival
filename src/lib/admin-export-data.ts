@@ -304,10 +304,13 @@ export function buildCollaboratorSummarySpreadsheet(
       (booking) => booking.collaboratorId === collaborator.id && isConfirmedBooking(booking),
     );
     const festival = mine.filter(
-      (booking) => !isTourismBooking(booking) && !isTransferBooking(booking),
+      (booking) =>
+        !isTourismBooking(booking) &&
+        !isTransferBooking(booking) &&
+        categoryOf(booking, packs) !== "excursion",
     );
     const excursions = mine
-      .filter(isTourismBooking)
+      .filter((booking) => isTourismBooking(booking) || categoryOf(booking, packs) === "excursion")
       .reduce((sum, booking) => sum + (booking.numPeople || 1), 0);
     const transferBookings = mine.filter(
       (booking) => isTransferBooking(booking) || !!booking.needsTransfer,

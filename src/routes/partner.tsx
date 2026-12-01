@@ -968,8 +968,14 @@ function buildUnifiedReservations(
 ): UnifiedClientBooking[] {
   const displayCurrency = partnerCurrency(partner);
   const fromEur = (value: number) => moneyIn({ eur: value, mad: 0 }, displayCurrency);
-  const festivalBookings = bookings.filter((b) => !isTourismBooking(b) && !isTransferBooking(b));
-  const tourismBookings = bookings.filter(isTourismBooking);
+  const isExcursionBooking = (b: Booking) => {
+    const pack = packs.find((x) => x.id === b.packId);
+    return (
+      isTourismBooking(b) || packRoomCategory(pack || b.packName, b.numPeople) === "excursion"
+    );
+  };
+  const festivalBookings = bookings.filter((b) => !isExcursionBooking(b) && !isTransferBooking(b));
+  const tourismBookings = bookings.filter(isExcursionBooking);
 
   const attachedTourIds = new Set<string>();
   const tourismOwner = new Map<string, string>();
@@ -1307,7 +1313,14 @@ function Portal({ partner, onSignOut }: { partner: Collaborator; onSignOut: () =
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     setMyBookings(mine);
 
-    const festivalOnly = mine.filter((b) => !isTourismBooking(b) && !isTransferBooking(b));
+    const festivalOnly = mine.filter((b) => {
+      const p = packs.find((x) => x.id === b.packId);
+      return (
+        !isTourismBooking(b) &&
+        !isTransferBooking(b) &&
+        packRoomCategory(p || b.packName, b.numPeople) !== "excursion"
+      );
+    });
     setTicketsSold(
       festivalOnly
         .filter((b) => isConfirmedBooking(b))
@@ -1417,9 +1430,15 @@ function Portal({ partner, onSignOut }: { partner: Collaborator; onSignOut: () =
   );
 
   // Festival metrics — only confirmed tickets count towards sold rooms, passes and sales
-  const liveFestival = myBookings.filter(
-    (b) => !isTourismBooking(b) && !isTransferBooking(b) && isConfirmedBooking(b),
-  );
+  const liveFestival = myBookings.filter((b) => {
+    const p = allPacks.find((x) => x.id === b.packId);
+    return (
+      !isTourismBooking(b) &&
+      !isTransferBooking(b) &&
+      packRoomCategory(p || b.packName, b.numPeople) !== "excursion" &&
+      isConfirmedBooking(b)
+    );
+  });
   const mission = collaboratorMissionProgress(partner, myBookings);
   const missionGoal = mission.goal;
   const missionParticipants = mission.participants;
