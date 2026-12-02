@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useMemo, useDeferredValue } from "react";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue, memo } from "react";
 import {
   Plus,
   Search,
@@ -8,6 +8,8 @@ import {
   QrCode,
   Trash2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Copy,
   Link2,
@@ -95,6 +97,208 @@ export const Route = createFileRoute("/admin/bookings")({
   component: AdminBookings,
 });
 
+const frDateFmt = new Intl.DateTimeFormat("fr-FR");
+const fmtBookingDate = (iso: string) => {
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? frDateFmt.format(ts) : "—";
+};
+
+const BOOKING_STATUS_STYLES: Record<string, string> = {
+  pending: "bg-amber-50 text-amber-700 border-amber-200/80",
+  confirmed: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+  "checked-in": "bg-sky-50 text-sky-700 border-sky-200/80",
+  declined: "bg-rose-50 text-rose-700 border-rose-200/80",
+};
+
+interface BookingRowProps {
+  booking: Booking;
+  pack: Pack | undefined;
+  partner: Collaborator | undefined;
+  onCopyCode: (code: string) => void;
+  onOpenPricing: (b: Booking) => void;
+  onStatusChange: (id: string, status: BookingStatus) => void;
+  onWhatsAppFollowUp: (b: Booking) => void;
+  onEmailCustomer: (b: Booking) => void;
+  onShowQr: (b: Booking) => void;
+  onRequestDelete: (id: string) => void;
+}
+
+const BookingTableRow = memo(function BookingTableRow({
+  booking: b,
+  pack,
+  partner,
+  onCopyCode,
+  onOpenPricing,
+  onStatusChange,
+  onWhatsAppFollowUp,
+  onEmailCustomer,
+  onShowQr,
+  onRequestDelete,
+}: BookingRowProps) {
+  const name = pack?.name ?? b.packName;
+  const locked = bookingUnitPrice(b, pack);
+  const unitPrice = pack || b.unitPrice != null ? locked.amount : 0;
+  const cur = locked.currency === "MAD" ? "MAD" : "€";
+  const count = b.numPeople || 1;
+  const gross = unitPrice * count;
+  const priceInfo = pack
+    ? count > 1
+      ? `${count} personnes (${unitPrice} ${cur}/p → ${gross} ${cur})`
+      : `${unitPrice} ${cur}`
+    : null;
+  const detail = [
+    pack?.sub,
+    priceInfo,
+    b.arrivalDate
+      ? `${fmtBookingDate(b.arrivalDate)} → ${
+          b.departureDate ? fmtBookingDate(b.departureDate) : "?"
+        }`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const hasPhone = /\d{5,}/.test(b.phone || "");
+
+  return (
+    <tr className="hover:bg-gray-50">
+      <td className="px-5 py-3">
+        <p className="font-medium text-gray-800">{b.customerName}</p>
+        <p className="text-xs text-gray-500">{b.email}</p>
+      </td>
+      <td className="px-5 py-3">
+        <div className="flex items-center gap-1.5">
+          <code className="text-xs font-mono text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+            {b.ticketCode}
+          </code>
+          <button
+            type="button"
+            onClick={() => onCopyCode(b.ticketCode)}
+            className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            title="Copier le code"
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+        </div>
+      </td>
+      <td className="px-5 py-3">
+        <p className="text-gray-700 font-medium">{name}</p>
+        {detail && (
+          <p className="text-[11px] text-gray-500 mt-0.5 max-w-[240px] truncate" title={detail}>
+            {detail}
+          </p>
+        )}
+        <div className="flex items-center gap-1.5 flex-wrap mt-1">
+          {b.unitPrice != null && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-semibold">
+              Tarif fixé : {b.unitPrice} {b.priceCurrency || "€"}
+            </span>
+          )}
+          {b.discountCode || (b.discountAmount || 0) > 0 ? (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-mono font-semibold">
+              <Tag className="h-2.5 w-2.5" />
+              {b.discountCode || "Promo"} : -{b.discountAmount || 0} {cur}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onOpenPricing(b)}
+            className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200 cursor-pointer"
+            title="Modifier le tarif du pack ou la promo"
+          >
+            <Pencil className="h-2.5 w-2.5" /> Modifier tarif / promo
+          </button>
+        </div>
+      </td>
+      <td className="px-5 py-3">
+        {b.inviteCode ? (
+          <div>
+            <span className="inline-flex items-center gap-1 text-xs text-violet-600">
+              <Link2 className="h-3 w-3" />
+              <code className="font-mono bg-violet-50 px-1 py-0.5 rounded text-[10px]">
+                {b.inviteCode}
+              </code>
+            </span>
+            {partner && <p className="text-[11px] text-gray-500 mt-0.5">{partner.name}</p>}
+          </div>
+        ) : b.source === "referral" ? (
+          <span className="text-xs text-emerald-600">
+            Referral{partner ? ` / ${partner.name}` : ""}
+          </span>
+        ) : b.source === "website" ? (
+          <span className="text-xs text-blue-600">Site web</span>
+        ) : (
+          <span className="text-xs text-gray-400">Manual</span>
+        )}
+      </td>
+      <td className="px-5 py-3">
+        <select
+          value={b.status}
+          onChange={(e) => onStatusChange(b.id, e.target.value as BookingStatus)}
+          className={`appearance-none rounded-full px-2.5 py-0.5 text-[10px] tracking-widest uppercase font-medium border cursor-pointer focus:outline-none ${BOOKING_STATUS_STYLES[b.status]}`}
+        >
+          <option value="pending">En attente</option>
+          <option value="confirmed">Confirmé</option>
+          <option value="checked-in">Arrivé</option>
+          <option value="declined">Refusé</option>
+        </select>
+      </td>
+      <td className="px-5 py-3 text-gray-500 whitespace-nowrap">
+        {fmtBookingDate(b.createdAt)}
+      </td>
+      <td className="px-5 py-3 text-right">
+        <div className="flex items-center justify-end gap-1">
+          {hasPhone && (
+            <button
+              type="button"
+              onClick={() => onWhatsAppFollowUp(b)}
+              className="p-1.5 rounded-lg text-gray-500 hover:text-[#16a34a] hover:bg-green-50 cursor-pointer"
+              title="Écrire sur WhatsApp (message de confirmation pré-rempli)"
+            >
+              <MessageCircle className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onEmailCustomer(b)}
+            className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+            title={
+              b.status === "pending"
+                ? "Envoyer l’e-mail de réponse sous 24 h"
+                : "Envoyer l’e-mail de confirmation"
+            }
+          >
+            <Mail className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPricing(b)}
+            className="p-1.5 rounded-lg text-gray-500 hover:text-amber-600 hover:bg-amber-50 cursor-pointer"
+            title="Modifier le tarif du pack et le code promo"
+          >
+            <Tag className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onShowQr(b)}
+            className="p-1.5 rounded-lg text-gray-500 hover:text-violet-600 hover:bg-violet-50 cursor-pointer"
+            title="Afficher le code QR"
+          >
+            <QrCode className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onRequestDelete(b.id)}
+            className="p-1.5 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+            title="Supprimer"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 function AdminBookings() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
@@ -102,6 +306,8 @@ function AdminBookings() {
   const [discountCodes, setDiscountCodes] = useState<DiscountCode[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<BookingStatus | "all">("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50);
   const [showForm, setShowForm] = useState(false);
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
@@ -144,7 +350,7 @@ function AdminBookings() {
     });
   }, [reload]);
 
-  const openPricingModal = (b: Booking) => {
+  const openPricingModal = useCallback((b: Booking) => {
     const pack = packs.find((p) => p.id === b.packId);
     const locked = bookingUnitPrice(b, pack);
     const cur = locked.currency === "MAD" ? "MAD" : "EUR";
@@ -162,7 +368,7 @@ function AdminBookings() {
       amountDueMad: b.amountDueMad != null ? b.amountDueMad : "",
       useCustomMad: b.amountDueMad != null,
     });
-  };
+  }, [packs]);
 
   const handleRemovePromo = () => {
     setPricingForm((prev) => ({
@@ -369,31 +575,50 @@ function AdminBookings() {
     }
   };
 
-  const handleStatusChange = async (id: string, status: BookingStatus) => {
-    setStatusError("");
-    let updated: Booking | null = null;
+  const showQr = useCallback(async (booking: Booking) => {
+    setQrBooking(booking);
     try {
-      updated = await updateBookingStatus(id, status);
-    } catch (e) {
-      setStatusError(e instanceof Error ? e.message : String(e));
+      // The QR encodes the public ticket page, so scanning it with any
+      // phone camera opens /ticket and shows valid / pending / already used.
+      const url = await QRCode.toDataURL(ticketUrl(booking.ticketCode), {
+        width: 300,
+        margin: 2,
+        color: { dark: "#18181b", light: "#fafafa" },
+      });
+      setQrDataUrl(url);
+    } catch {
+      setQrDataUrl("");
     }
-    await reload();
+  }, []);
 
-    // Confirming a booking = the guest gets their ticket. Automatically:
-    // 1) email them the ticket link (QR page) and 2) open the QR modal
-    // with one-click WhatsApp / email buttons as a backup channel.
-    if (status === "confirmed" && updated) {
-      showQr(updated);
-      if (updated.email) {
-        setAutoEmail("sending");
-        sendTicketConfirmationEmail(updated, collaborators)
-          .then((ok) => setAutoEmail(ok ? "sent" : "failed"))
-          .catch(() => setAutoEmail("failed"));
-      } else {
-        setAutoEmail(null);
+  const handleStatusChange = useCallback(
+    async (id: string, status: BookingStatus) => {
+      setStatusError("");
+      let updated: Booking | null = null;
+      try {
+        updated = await updateBookingStatus(id, status);
+      } catch (e) {
+        setStatusError(e instanceof Error ? e.message : String(e));
       }
-    }
-  };
+      await reload();
+
+      // Confirming a booking = the guest gets their ticket. Automatically:
+      // 1) email them the ticket link (QR page) and 2) open the QR modal
+      // with one-click WhatsApp / email buttons as a backup channel.
+      if (status === "confirmed" && updated) {
+        showQr(updated);
+        if (updated.email) {
+          setAutoEmail("sending");
+          sendTicketConfirmationEmail(updated, collaborators)
+            .then((ok) => setAutoEmail(ok ? "sent" : "failed"))
+            .catch(() => setAutoEmail("failed"));
+        } else {
+          setAutoEmail(null);
+        }
+      }
+    },
+    [reload, showQr, collaborators],
+  );
 
   // Prefilled WhatsApp message with the guest's ticket link, in their language
   const waTicketLink = (b: Booking): string | null => {
@@ -416,69 +641,56 @@ function AdminBookings() {
   };
 
   // Prefilled WhatsApp follow-up asking the guest to confirm their reservation,
-  // signed by the team member currently logged in.
-  const waFollowUpLink = (b: Booking): string | null => {
-    const digits = formatInternationalPhone(b.phone).replace(/\D/g, "");
-    if (!digits) return null;
-    const guests = b.customerName
-      .split(/\s*&\s*/)
-      .map((g) => g.trim())
-      .filter(Boolean);
-    const firstName = (guests[0] || b.customerName).split(/\s+/)[0] || b.customerName;
-    const pack = packs.find((p) => p.id === b.packId);
-    const packName = translateDynamicText(b.packName, "fr");
-    const nights = packNightCount(pack);
-    const companions = guests.slice(1).map((g) => g.split(/\s+/)[0]);
-    const forWhom =
-      companions.length > 0
-        ? ` pour vous-même et pour ${companions.join(", ")}`
-        : b.numPeople > 1
-          ? ` pour ${b.numPeople} personnes`
-          : "";
-    const stay = nights ? `, ${nights} nuitée${nights > 1 ? "s" : ""}` : "";
-    const where = countryInFrench(b.country);
-    const teamMember = getCurrentAdmin()?.name?.trim() || "L’équipe";
-    const text =
-      `Hello ${firstName},
+  // signed by the team member currently logged in (computed lazily on click).
+  const openWhatsAppFollowUp = useCallback(
+    (b: Booking) => {
+      const digits = formatInternationalPhone(b.phone).replace(/\D/g, "");
+      if (!digits) return;
+      const guests = b.customerName
+        .split(/\s*&\s*/)
+        .map((g) => g.trim())
+        .filter(Boolean);
+      const firstName = (guests[0] || b.customerName).split(/\s+/)[0] || b.customerName;
+      const pack = packs.find((p) => p.id === b.packId);
+      const packName = translateDynamicText(b.packName, "fr");
+      const nights = packNightCount(pack);
+      const companions = guests.slice(1).map((g) => g.split(/\s+/)[0]);
+      const forWhom =
+        companions.length > 0
+          ? ` pour vous-même et pour ${companions.join(", ")}`
+          : b.numPeople > 1
+            ? ` pour ${b.numPeople} personnes`
+            : "";
+      const stay = nights ? `, ${nights} nuitée${nights > 1 ? "s" : ""}` : "";
+      const where = countryInFrench(b.country);
+      const teamMember = getCurrentAdmin()?.name?.trim() || "L’équipe";
+      const text =
+        `Hello ${firstName},
 
 ` +
-      `Nous vous remercions pour l’intérêt que vous portez au Tangier Latin Festival 💃✨
+        `Nous vous remercions pour l’intérêt que vous portez au Tangier Latin Festival 💃✨
 ` +
-      `Tout d’abord, nous tenons à nous excuser pour le retard de notre réponse.
+        `Tout d’abord, nous tenons à nous excuser pour le retard de notre réponse.
 ` +
-      `Nous aimerions savoir si vous confirmez la réservation de votre ${packName}${forWhom}${stay}. ` +
-      `Je voudrais également savoir où est-ce que vous habitez${where} afin que nous puissions vous rediriger vers l’un de nos promoteurs et procéder au paiement pour finaliser votre réservation.
+        `Nous aimerions savoir si vous confirmez la réservation de votre ${packName}${forWhom}${stay}. ` +
+        `Je voudrais également savoir où est-ce que vous habitez${where} afin que nous puissions vous rediriger vers l’un de nos promoteurs et procéder au paiement pour finaliser votre réservation.
 
 ` +
-      `Nous restons dans l’attente de votre retour et espérons avoir le plaisir de vous accueillir au festival. 💃✨
+        `Nous restons dans l’attente de votre retour et espérons avoir le plaisir de vous accueillir au festival. 💃✨
 
 ` +
-      `Cordialement,
+        `Cordialement,
 ${teamMember}
 Tangier Latin Festival`;
-    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
-  };
+      window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+    },
+    [packs],
+  );
 
   const handleDelete = async (id: string) => {
     await deleteBooking(id);
     setDeleteConfirm(null);
     await reload();
-  };
-
-  const showQr = async (booking: Booking) => {
-    setQrBooking(booking);
-    try {
-      // The QR encodes the public ticket page, so scanning it with any
-      // phone camera opens /ticket and shows valid / pending / already used.
-      const url = await QRCode.toDataURL(ticketUrl(booking.ticketCode), {
-        width: 300,
-        margin: 2,
-        color: { dark: "#18181b", light: "#fafafa" },
-      });
-      setQrDataUrl(url);
-    } catch {
-      setQrDataUrl("");
-    }
   };
 
   const downloadQr = () => {
@@ -489,13 +701,13 @@ Tangier Latin Festival`;
     a.click();
   };
 
-  const copyCode = (code: string) => {
+  const copyCode = useCallback((code: string) => {
     navigator.clipboard.writeText(code);
-  };
+  }, []);
 
   // Opens the admin's email app with a ready-to-send message to the customer,
   // worded according to the booking status.
-  const emailCustomer = (b: Booking) => {
+  const emailCustomer = useCallback((b: Booking) => {
     const firstName = b.customerName.split(/\s|&/)[0] || b.customerName;
     let subject: string;
     let body: string;
@@ -526,7 +738,9 @@ Tangier Latin Festival`;
         `À bientôt sur la piste de danse !\nL’équipe du Tangier International Latin Festival\ncontact@tangierlatinfestival.com · +212 6 64 01 02 79 / +212 6 64 63 06 32`;
     }
     window.location.href = `mailto:${encodeURIComponent(b.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  };
+  }, []);
+
+  const requestDelete = useCallback((id: string) => setDeleteConfirm(id), []);
 
   const deferredSearch = useDeferredValue(search);
   const packById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
@@ -559,11 +773,26 @@ Tangier Latin Festival`;
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }, [bookings, statusFilter, deferredSearch, collabById]);
 
-  const statusStyles: Record<string, string> = {
-    pending: "bg-amber-50 text-amber-700 border-amber-200/80",
-    confirmed: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
-    "checked-in": "bg-sky-50 text-sky-700 border-sky-200/80",
-    declined: "bg-rose-50 text-rose-700 border-rose-200/80",
+  useEffect(() => {
+    setPage(1);
+  }, [deferredSearch, statusFilter, pageSize]);
+
+  const totalFiltered = filtered.length;
+  const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(totalFiltered / pageSize)) : 1;
+  const safePage = Math.min(page, totalPages);
+  const paginatedBookings = useMemo(() => {
+    if (pageSize <= 0) return filtered;
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
+
+  const rangeStart = totalFiltered === 0 ? 0 : pageSize > 0 ? (safePage - 1) * pageSize + 1 : 1;
+  const rangeEnd =
+    pageSize > 0 ? Math.min(safePage * pageSize, totalFiltered) : totalFiltered;
+
+  const goToPage = (next: number) => {
+    setPage(Math.max(1, Math.min(totalPages, next)));
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "auto" });
   };
 
   return (
@@ -631,7 +860,7 @@ Tangier Latin Festival`;
       )}
 
       {/* Table */}
-      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs">
         {filtered.length === 0 ? (
           <div className="px-5 py-16 text-center text-xs text-slate-400">
             {bookings.length === 0
@@ -639,203 +868,116 @@ Tangier Latin Festival`;
               : "Aucune réservation ne correspond aux critères de recherche."}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 rounded-t-xl text-xs text-slate-600">
+              <span>
+                Affichage <strong>{rangeStart}–{rangeEnd}</strong> sur{" "}
+                <strong>{totalFiltered}</strong> réservation{totalFiltered > 1 ? "s" : ""}
+              </span>
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 mr-1">Par page :</span>
+                  {[25, 50, 100, 0].map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      onClick={() => setPageSize(size)}
+                      className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${
+                        pageSize === size
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {size === 0 ? "Tout" : size}
+                    </button>
+                  ))}
+                </div>
+                {pageSize > 0 && totalPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                      className="p-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      aria-label="Page précédente"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-2 tabular-nums font-medium text-slate-700">
+                      {safePage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                      className="p-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      aria-label="Page suivante"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
               <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
-                  <th className="px-5 py-3 text-left font-medium">Client</th>
-                  <th className="px-5 py-3 text-left font-medium">Billet</th>
-                  <th className="px-5 py-3 text-left font-medium">Forfait</th>
-                  <th className="px-5 py-3 text-left font-medium">Source</th>
-                  <th className="px-5 py-3 text-left font-medium">Statut</th>
-                  <th className="px-5 py-3 text-left font-medium">Date</th>
-                  <th className="px-5 py-3 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((b) => (
-                  <tr key={b.id} className="hover:bg-gray-50 transition">
-                    <td className="px-5 py-3">
-                      <p className="font-medium text-gray-800">{b.customerName}</p>
-                      <p className="text-xs text-gray-500">{b.email}</p>
-                    </td>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-1.5">
-                        <code className="text-xs font-mono text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-                          {b.ticketCode}
-                        </code>
-                        <button
-                          onClick={() => copyCode(b.ticketCode)}
-                          className="text-gray-400 hover:text-gray-600 transition cursor-pointer"
-                          title="Copier le code"
-                        >
-                          <Copy className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3">
-                      {(() => {
-                        const pack = packById.get(b.packId);
-                        const name = pack?.name ?? b.packName;
-                        // Price locked at booking time (falls back to the pack's current price)
-                        const locked = bookingUnitPrice(b, pack);
-                        const unitPrice = pack || b.unitPrice != null ? locked.amount : 0;
-                        const cur = locked.currency === "MAD" ? "MAD" : "€";
-                        const count = b.numPeople || 1;
-                        const gross = unitPrice * count;
-                        const priceInfo = pack
-                          ? count > 1
-                            ? `${count} personnes (${unitPrice} ${cur}/p → ${gross} ${cur})`
-                            : `${unitPrice} ${cur}`
-                          : null;
-                        const detail = [
-                          pack?.sub,
-                          priceInfo,
-                          b.arrivalDate
-                            ? `${new Date(b.arrivalDate).toLocaleDateString("fr-FR")} → ${b.departureDate
-                              ? new Date(b.departureDate).toLocaleDateString("fr-FR")
-                              : "?"
-                            }`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ");
-                        return (
-                          <>
-                            <p className="text-gray-700 font-medium">{name}</p>
-                            {detail && (
-                              <p
-                                className="text-[11px] text-gray-500 mt-0.5 max-w-[240px] truncate"
-                                title={detail}
-                              >
-                                {detail}
-                              </p>
-                            )}
-                            <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                              {b.unitPrice != null && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-semibold">
-                                  Tarif fixé : {b.unitPrice} {b.priceCurrency || "€"}
-                                </span>
-                              )}
-                              {b.discountCode || (b.discountAmount || 0) > 0 ? (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-mono font-semibold">
-                                  <Tag className="h-2.5 w-2.5" />
-                                  {b.discountCode || "Promo"} : -{b.discountAmount || 0} {cur}
-                                </span>
-                              ) : null}
-                              <button
-                                type="button"
-                                onClick={() => openPricingModal(b)}
-                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200 transition cursor-pointer"
-                                title="Modifier le tarif du pack ou la promo"
-                              >
-                                <Pencil className="h-2.5 w-2.5" /> Modifier tarif / promo
-                              </button>
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </td>
-                    <td className="px-5 py-3">
-                      {(() => {
-                        const partner = b.collaboratorId
-                          ? collaborators.find((c) => c.id === b.collaboratorId)
-                          : undefined;
-                        if (b.inviteCode) {
-                          return (
-                            <div>
-                              <span className="inline-flex items-center gap-1 text-xs text-violet-600">
-                                <Link2 className="h-3 w-3" />
-                                <code className="font-mono bg-violet-50 px-1 py-0.5 rounded text-[10px]">
-                                  {b.inviteCode}
-                                </code>
-                              </span>
-                              {partner && (
-                                <p className="text-[11px] text-gray-500 mt-0.5">{partner.name}</p>
-                              )}
-                            </div>
-                          );
-                        }
-                        if (b.source === "referral") {
-                          return (
-                            <span className="text-xs text-emerald-600">
-                              Referral{partner ? ` / ${partner.name}` : ""}
-                            </span>
-                          );
-                        }
-                        if (b.source === "website") {
-                          return <span className="text-xs text-blue-600">Site web</span>;
-                        }
-                        return <span className="text-xs text-gray-400">Manual</span>;
-                      })()}
-                    </td>
-                    <td className="px-5 py-3">
-                      <select
-                        value={b.status}
-                        onChange={(e) => handleStatusChange(b.id, e.target.value as BookingStatus)}
-                        className={`appearance-none rounded-full px-2.5 py-0.5 text-[10px] tracking-widest uppercase font-medium border cursor-pointer focus:outline-none ${statusStyles[b.status]}`}
-                      >
-                        <option value="pending">En attente</option>
-                        <option value="confirmed">Confirmé</option>
-                        <option value="checked-in">Arrivé</option>
-                        <option value="declined">Refusé</option>
-                      </select>
-                    </td>
-                    <td className="px-5 py-3 text-gray-500 whitespace-nowrap">
-                      {new Date(b.createdAt).toLocaleDateString("fr-FR")}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        {waFollowUpLink(b) && (
-                          <a
-                            href={waFollowUpLink(b)!}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-[#16a34a] hover:bg-green-50 transition"
-                            title="Écrire sur WhatsApp (message de confirmation pré-rempli)"
-                          >
-                            <MessageCircle className="h-4 w-4" />
-                          </a>
-                        )}
-                        <button
-                          onClick={() => emailCustomer(b)}
-                          className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
-                          title={
-                            b.status === "pending"
-                              ? "Envoyer l’e-mail de réponse sous 24 h"
-                              : "Envoyer l’e-mail de confirmation"
-                          }
-                        >
-                          <Mail className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => openPricingModal(b)}
-                          className="p-1.5 rounded-lg text-gray-500 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
-                          title="Modifier le tarif du pack et le code promo"
-                        >
-                          <Tag className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => showQr(b)}
-                          className="p-1.5 rounded-lg text-gray-500 hover:text-violet-600 hover:bg-violet-50 transition cursor-pointer"
-                          title="Afficher le code QR"
-                        >
-                          <QrCode className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => setDeleteConfirm(b.id)}
-                          className="p-1.5 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
+                <thead>
+                  <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
+                    <th className="px-5 py-3 text-left font-medium">Client</th>
+                    <th className="px-5 py-3 text-left font-medium">Billet</th>
+                    <th className="px-5 py-3 text-left font-medium">Forfait</th>
+                    <th className="px-5 py-3 text-left font-medium">Source</th>
+                    <th className="px-5 py-3 text-left font-medium">Statut</th>
+                    <th className="px-5 py-3 text-left font-medium">Date</th>
+                    <th className="px-5 py-3 text-right font-medium">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedBookings.map((b) => (
+                    <BookingTableRow
+                      key={b.id}
+                      booking={b}
+                      pack={packById.get(b.packId)}
+                      partner={b.collaboratorId ? collabById.get(b.collaboratorId) : undefined}
+                      onCopyCode={copyCode}
+                      onOpenPricing={openPricingModal}
+                      onStatusChange={handleStatusChange}
+                      onWhatsAppFollowUp={openWhatsAppFollowUp}
+                      onEmailCustomer={emailCustomer}
+                      onShowQr={showQr}
+                      onRequestDelete={requestDelete}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pageSize > 0 && totalPages > 1 && (
+              <div className="px-4 py-2.5 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-2 rounded-b-xl text-xs text-slate-600">
+                <span>
+                  Page <strong>{safePage}</strong> sur <strong>{totalPages}</strong> (
+                  {rangeStart}–{rangeEnd} / {totalFiltered})
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => goToPage(safePage - 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer font-medium"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" /> Précédent
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => goToPage(safePage + 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer font-medium"
+                  >
+                    Suivant <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -1243,7 +1385,7 @@ Tangier Latin Festival`;
 
       {/* QR Code Modal */}
       {qrBooking && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-6 text-center">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-lg text-gray-900">Code QR du billet</h3>
@@ -1375,8 +1517,8 @@ Tangier Latin Festival`;
         const hasPromo = Boolean(pricingForm.discountCode || discountVal > 0);
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-            <div className="w-full max-w-xl rounded-2xl border border-gray-200 bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-8">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 overflow-y-auto">
+            <div className="w-full max-w-xl rounded-2xl border border-gray-200 bg-white shadow-2xl overflow-hidden my-8">
               {/* Header */}
               <div className="flex items-center justify-between border-b border-gray-100 bg-slate-900 px-6 py-4 text-white">
                 <div>
@@ -1698,7 +1840,7 @@ Tangier Latin Festival`;
 
       {/* Delete Confirmation */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-6">
             <h3 className="font-display text-lg text-gray-900">Supprimer la réservation ?</h3>
             <p className="mt-2 text-sm text-gray-500">

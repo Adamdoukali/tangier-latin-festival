@@ -20,6 +20,8 @@ import {
   Ticket,
   Plane,
   Compass,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import {
   getBookings,
@@ -124,6 +126,8 @@ function AdminClients() {
   const [search, setSearch] = useState("");
   const [originFilter, setOriginFilter] = useState<"all" | "morocco" | "international" | "artist">("all");
   const [missingContactOnly, setMissingContactOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50);
 
   // Edit Modal State
   const [editingClient, setEditingClient] = useState<ClientGuest | null>(null);
@@ -241,6 +245,28 @@ function AdminClients() {
       );
     });
   }, [allClients, originFilter, missingContactOnly, deferredSearch]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [originFilter, missingContactOnly, deferredSearch, pageSize]);
+
+  const totalFilteredClients = filteredClients.length;
+  const totalClientPages =
+    pageSize > 0 ? Math.max(1, Math.ceil(totalFilteredClients / pageSize)) : 1;
+  const safeClientPage = Math.min(page, totalClientPages);
+  const paginatedClients = useMemo(() => {
+    if (pageSize <= 0) return filteredClients;
+    const start = (safeClientPage - 1) * pageSize;
+    return filteredClients.slice(start, start + pageSize);
+  }, [filteredClients, safeClientPage, pageSize]);
+  const clientRangeStart =
+    totalFilteredClients === 0 ? 0 : pageSize > 0 ? (safeClientPage - 1) * pageSize + 1 : 1;
+  const clientRangeEnd =
+    pageSize > 0 ? Math.min(safeClientPage * pageSize, totalFilteredClients) : totalFilteredClients;
+  const goToClientPage = (next: number) => {
+    setPage(Math.max(1, Math.min(totalClientPages, next)));
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "auto" });
+  };
 
   const handleToggleArtist = async (client: ClientGuest) => {
     const targetBooking = bookingById.get(client.bookingId);
@@ -677,7 +703,57 @@ function AdminClients() {
           Aucun client ne correspond aux critères de recherche.
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs">
+          <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 rounded-t-xl text-xs text-slate-600">
+            <span>
+              Affichage <strong>{clientRangeStart}–{clientRangeEnd}</strong> sur{" "}
+              <strong>{totalFilteredClients}</strong> client{totalFilteredClients > 1 ? "s" : ""}
+            </span>
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400 mr-1">Par page :</span>
+                {[25, 50, 100, 0].map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => setPageSize(size)}
+                    className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${
+                      pageSize === size
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {size === 0 ? "Tout" : size}
+                  </button>
+                ))}
+              </div>
+              {pageSize > 0 && totalClientPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safeClientPage <= 1}
+                    onClick={() => goToClientPage(safeClientPage - 1)}
+                    className="p-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    aria-label="Page précédente"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="px-2 tabular-nums font-medium text-slate-700">
+                    {safeClientPage} / {totalClientPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeClientPage >= totalClientPages}
+                    onClick={() => goToClientPage(safeClientPage + 1)}
+                    className="p-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    aria-label="Page suivante"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -694,9 +770,14 @@ function AdminClients() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredClients.map((client, idx) => (
-                  <tr key={client.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-3 text-slate-400 tabular-nums">{idx + 1}</td>
+                {paginatedClients.map((client, idx) => {
+                  const rowNum = clientRangeStart + idx;
+                  const waDigits = client.phone
+                    ? formatInternationalPhone(client.phone).replace(/\D/g, "")
+                    : "";
+                  return (
+                  <tr key={client.id} className="hover:bg-slate-50/80">
+                    <td className="px-4 py-3 text-slate-400 tabular-nums">{rowNum}</td>
                     <td className="px-4 py-3 font-medium text-slate-900">
                       <div className="flex items-center gap-1.5">
                         <span>{client.fullName}</span>
@@ -728,12 +809,12 @@ function AdminClients() {
                         <span className="text-slate-600 flex items-center gap-1.5 tabular-nums">
                           <Phone className="h-3.5 w-3.5 text-slate-400" />
                           {client.phone}
-                          {formatInternationalPhone(client.phone).replace(/\D/g, "") && (
+                          {waDigits && (
                             <a
-                              href={`https://wa.me/${formatInternationalPhone(client.phone).replace(/\D/g, "")}`}
+                              href={`https://wa.me/${waDigits}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="ml-1 p-0.5 rounded text-emerald-600 hover:bg-emerald-50 transition-colors"
+                              className="ml-1 p-0.5 rounded text-emerald-600 hover:bg-emerald-50"
                               title="Ouvrir WhatsApp"
                             >
                               <MessageCircle className="h-3.5 w-3.5" />
@@ -850,17 +931,44 @@ function AdminClients() {
                     <td className="px-4 py-3 text-center">
                       <button
                         onClick={() => openEditModal(client)}
-                        className="p-1.5 rounded-md hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition cursor-pointer"
+                        className="p-1.5 rounded-md hover:bg-slate-200 text-slate-600 hover:text-slate-900 cursor-pointer"
                         title="Modifier les informations du client"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
         </div>
+        {pageSize > 0 && totalClientPages > 1 && (
+          <div className="px-4 py-2.5 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-2 rounded-b-xl text-xs text-slate-600">
+            <span>
+              Page <strong>{safeClientPage}</strong> sur <strong>{totalClientPages}</strong> (
+              {clientRangeStart}–{clientRangeEnd} / {totalFilteredClients})
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeClientPage <= 1}
+                onClick={() => goToClientPage(safeClientPage - 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer font-medium"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Précédent
+              </button>
+              <button
+                type="button"
+                disabled={safeClientPage >= totalClientPages}
+                onClick={() => goToClientPage(safeClientPage + 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer font-medium"
+              >
+                Suivant <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       )}
 
