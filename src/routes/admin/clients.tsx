@@ -974,21 +974,30 @@ function AdminClients() {
 
       {/* Edit Client Modal */}
       {editingClient && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setEditingClient(null)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-slate-200/80 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Pencil className="h-4 w-4 text-slate-600" /> Modifier les informations du client
               </h3>
               <button
+                type="button"
                 onClick={() => setEditingClient(null)}
-                className="text-slate-400 hover:text-slate-600 transition cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Fermer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200/60 p-2.5 rounded-lg flex items-center justify-between">
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+              <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200/60 p-2.5 rounded-lg flex items-center justify-between">
               <span>
                 Code du billet :{" "}
                 <code className="font-mono text-slate-900 font-semibold">
@@ -1153,11 +1162,11 @@ function AdminClients() {
               </div>
 
               {/* Statut Artiste */}
-              <div className="col-span-2 flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-slate-50/70">
-                <div className="flex items-center gap-2.5">
+              <div className="col-span-2 flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200/80 bg-slate-50/70">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <Sparkles className="h-4 w-4 text-purple-600 shrink-0" />
                   <div>
-                    <p className="text-xs font-semibold text-slate-900">Statut du participant : Artiste</p>
+                    <p className="text-xs font-semibold text-slate-900">Est-il artiste ?</p>
                     <p className="text-[11px] text-slate-500">
                       Comptabilisé dans les statistiques Artistes et synchronisé avec le bracelet Artiste
                     </p>
@@ -1165,14 +1174,21 @@ function AdminClients() {
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={editForm.isArtist}
                   onClick={() => setEditForm((prev) => ({ ...prev, isArtist: !prev.isArtist }))}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer shrink-0 ${
                     editForm.isArtist
-                      ? "bg-purple-700 text-white shadow-xs"
-                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                      ? "bg-purple-700 text-white border-purple-700 shadow-xs"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                   }`}
                 >
-                  {editForm.isArtist ? "✓ Artiste actif" : "Non-artiste"}
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full transition ${
+                      editForm.isArtist ? "bg-white" : "bg-slate-300"
+                    }`}
+                  />
+                  {editForm.isArtist ? "Oui" : "Non"}
                 </button>
               </div>
 
@@ -1306,9 +1322,10 @@ function AdminClients() {
                   placeholder="Notes supplémentaires concernant ce client…"
                 />
               </div>
+              </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-3">
+            <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-slate-100 px-5 py-3 bg-white rounded-b-2xl">
               <button
                 type="button"
                 onClick={() => setEditingClient(null)}
