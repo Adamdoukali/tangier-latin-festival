@@ -86,7 +86,10 @@ function AdminDashboard() {
       setAllPacks(packs);
       setCollaborators(collabs);
 
-      const clientList = getClients(liveFestivalAndExcursions, packs, collabs);
+      const liveFestivalOnly = liveFestivalAndExcursions.filter(
+        (b) => !isTourismBooking(b) && catOf(b) !== "excursion",
+      );
+      const clientList = getClients(liveFestivalOnly, packs, collabs);
       setAllClients(clientList);
 
       setRoomCounts({
