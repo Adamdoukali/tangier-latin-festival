@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Wallet,
   Search,
@@ -29,6 +28,7 @@ import {
   getCollaborators,
   getClients,
   getPayments,
+  onAdminRefresh,
   addPayment,
   deletePayment,
   uploadPaymentProof,
@@ -126,7 +126,6 @@ interface Row {
 }
 
 function AdminPayments() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -166,6 +165,9 @@ function AdminPayments() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
   useEffect(() => {
@@ -641,19 +643,17 @@ function AdminPayments() {
       </div>
 
       {/* Table */}
-      <div className="space-y-1.5">
-        <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement paiements" />
-        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
-          {loading ? (
-            <div className="p-10 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> Chargement…
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-400">
-              Aucun client marocain ne correspond à ce filtre.
-            </div>
-          ) : (
-            <div ref={tableContainerRef} className="overflow-x-auto">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+        {loading ? (
+          <div className="p-10 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> Chargement…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-xs text-slate-400">
+            Aucun client marocain ne correspond à ce filtre.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
               <table className="w-full text-xs">
               <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-medium">
                 <tr>
@@ -986,12 +986,11 @@ function AdminPayments() {
             </table>
           </div>
         )}
-        </div>
       </div>
 
       {/* Add payment modal */}
       {modalBooking && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-lg text-gray-900">Enregistrer un paiement</h3>

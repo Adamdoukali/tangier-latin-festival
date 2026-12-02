@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useCallback } from "react";
 import {
   Tag,
   Plus,
@@ -39,7 +38,6 @@ export const Route = createFileRoute("/admin/discounts")({
 });
 
 function AdminDiscounts() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [discounts, setDiscounts] = useState<DiscountCode[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [search, setSearch] = useState("");
@@ -306,178 +304,172 @@ function AdminDiscounts() {
       </div>
 
       {/* Codes de réduction Table */}
-      <div className="space-y-1.5">
-        <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement réductions" />
-        <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div ref={tableContainerRef} className="overflow-x-auto">
+      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-600">
-            <thead className="bg-slate-50/70 text-slate-500 font-medium border-b border-slate-200/80">
-              <tr>
-                <th className="px-5 py-2.5">Code</th>
-                <th className="px-5 py-2.5">Réduction</th>
-                <th className="px-5 py-2.5">Forfaits</th>
-                <th className="px-5 py-2.5">Commission partenaire</th>
-                <th className="px-5 py-2.5">Utilisations</th>
-                <th className="px-5 py-2.5">Statut</th>
-                <th className="px-5 py-2.5">Notes</th>
-                <th className="px-5 py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filtered.length === 0 ? (
+              <thead className="bg-slate-50/70 text-slate-500 font-medium border-b border-slate-200/80">
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-gray-400">
-                    Aucun code de réduction trouvé.
-                  </td>
+                  <th className="px-5 py-2.5">Code</th>
+                  <th className="px-5 py-2.5">Réduction</th>
+                  <th className="px-5 py-2.5">Forfaits</th>
+                  <th className="px-5 py-2.5">Commission partenaire</th>
+                  <th className="px-5 py-2.5">Utilisations</th>
+                  <th className="px-5 py-2.5">Statut</th>
+                  <th className="px-5 py-2.5">Notes</th>
+                  <th className="px-5 py-2.5 text-right">Actions</th>
                 </tr>
-              ) : (
-                filtered.map((d) => {
-                  const madAmount = Math.round(d.discountAmount * EUR_TO_MAD);
-                  const madOverride = Math.round((d.overridePrice ?? 0) * EUR_TO_MAD);
-                  const scopeLabel =
-                    d.applyScope === "fixed_price"
-                      ? `Fixed €${d.overridePrice ?? 0} Rate (${madOverride} MAD)`
-                      : d.applyScope === "per_person"
-                        ? `${d.discountType === "percent" ? `-${d.discountAmount}%` : `-€${d.discountAmount} (-${madAmount} MAD)`} / person`
-                        : `${d.discountType === "percent" ? `-${d.discountAmount}%` : `-€${d.discountAmount} (-${madAmount} MAD)`} / booking`;
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-12 text-center text-gray-400">
+                      Aucun code de réduction trouvé.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((d) => {
+                    const madAmount = Math.round(d.discountAmount * EUR_TO_MAD);
+                    const madOverride = Math.round((d.overridePrice ?? 0) * EUR_TO_MAD);
+                    const scopeLabel =
+                      d.applyScope === "fixed_price"
+                        ? `Fixed €${d.overridePrice ?? 0} Rate (${madOverride} MAD)`
+                        : d.applyScope === "per_person"
+                          ? `${d.discountType === "percent" ? `-${d.discountAmount}%` : `-€${d.discountAmount} (-${madAmount} MAD)`} / person`
+                          : `${d.discountType === "percent" ? `-${d.discountAmount}%` : `-€${d.discountAmount} (-${madAmount} MAD)`} / booking`;
 
-                  const packCount = d.applicablePackIds?.length ?? 0;
-                  const packBadge =
-                    !d.applicablePackIds || packCount === 0
-                      ? "Tous les packs"
-                      : `${packCount} forfait${packCount > 1 ? "s" : ""}`;
+                    const packCount = d.applicablePackIds?.length ?? 0;
+                    const packBadge =
+                      !d.applicablePackIds || packCount === 0
+                        ? "Tous les packs"
+                        : `${packCount} forfait${packCount > 1 ? "s" : ""}`;
 
-                  return (
-                    <tr key={d.id} className="hover:bg-slate-50/80 transition">
-                      <td className="px-6 py-4 font-mono font-bold text-gray-900">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-1 rounded bg-amber-50 text-amber-700 border border-amber-200">
-                            {d.code}
-                          </span>
-                          <button
-                            onClick={() => copyToClipboard(d.code)}
-                            className="p-1 text-gray-400 hover:text-gray-600 rounded transition cursor-pointer"
-                            title="Copier le code"
-                          >
-                            {copiedCode === d.code ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-amber-100/70 text-amber-800 border border-amber-200">
-                          {scopeLabel}
-                        </span>
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                            packBadge === "Tous les packs"
-                              ? "bg-slate-100 text-slate-700 border-slate-200"
-                              : "bg-blue-50 text-blue-700 border-blue-200 font-bold"
-                          }`}
-                        >
-                          <Package className="h-3 w-3" />
-                          {packBadge}
-                        </span>
-                      </td>
-
-                      <td className="px-6 py-4">
-                        {d.commissionOverride != null ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                            {d.commissionType === "percent"
-                              ? `${d.commissionOverride}%`
-                              : `€${d.commissionOverride} / booking`}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 text-xs italic">Standard rate</span>
-                        )}
-                      </td>
-
-                      <td className="px-6 py-4 text-gray-700 font-medium">
-                        {d.usedCount}
-                        {d.maxUses != null ? (
-                          <span className="text-gray-400 font-normal"> / {d.maxUses}</span>
-                        ) : (
-                          <span className="text-gray-400 font-normal"> / ∞</span>
-                        )}
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <button
-                          onClick={() => handleToggleActive(d)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
-                            d.active
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
-                              : "bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200"
-                          }`}
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              d.active ? "bg-emerald-500" : "bg-gray-400"
-                            }`}
-                          />
-                          {d.active ? "Actif" : "Désactivé"}
-                        </button>
-                      </td>
-
-                      <td className="px-6 py-4 text-gray-500 text-xs max-w-xs truncate">
-                        {d.notes || "—"}
-                      </td>
-
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => openEditModal(d)}
-                            className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                            title="Modifier"
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </button>
-                          {deleteConfirm === d.id ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                onClick={() => handleDelete(d.id)}
-                                className="px-2 py-1 bg-red-600 text-white rounded text-xs font-bold hover:bg-red-700 cursor-pointer"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirm(null)}
-                                className="p-1 text-gray-400 hover:text-gray-600 rounded cursor-pointer"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
+                    return (
+                      <tr key={d.id} className="hover:bg-slate-50/80 transition">
+                        <td className="px-6 py-4 font-mono font-bold text-gray-900">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-1 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                              {d.code}
+                            </span>
                             <button
-                              onClick={() => setDeleteConfirm(d.id)}
-                              className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-                              title="Supprimer"
+                              onClick={() => copyToClipboard(d.code)}
+                              className="p-1 text-gray-400 hover:text-gray-600 rounded transition cursor-pointer"
+                              title="Copier le code"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              {copiedCode === d.code ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
                             </button>
+                          </div>
+                        </td>
+
+                        <td className="px-6 py-4">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-amber-100/70 text-amber-800 border border-amber-200">
+                            {scopeLabel}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-4">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border ${packBadge === "Tous les packs"
+                                ? "bg-slate-100 text-slate-700 border-slate-200"
+                                : "bg-blue-50 text-blue-700 border-blue-200 font-bold"
+                              }`}
+                          >
+                            <Package className="h-3 w-3" />
+                            {packBadge}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-4">
+                          {d.commissionOverride != null ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                              {d.commissionType === "percent"
+                                ? `${d.commissionOverride}%`
+                                : `€${d.commissionOverride} / booking`}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 text-xs italic">Standard rate</span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </td>
+
+                        <td className="px-6 py-4 text-gray-700 font-medium">
+                          {d.usedCount}
+                          {d.maxUses != null ? (
+                            <span className="text-gray-400 font-normal"> / {d.maxUses}</span>
+                          ) : (
+                            <span className="text-gray-400 font-normal"> / ∞</span>
+                          )}
+                        </td>
+
+                        <td className="px-6 py-4">
+                          <button
+                            onClick={() => handleToggleActive(d)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${d.active
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                                : "bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200"
+                              }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${d.active ? "bg-emerald-500" : "bg-gray-400"
+                                }`}
+                            />
+                            {d.active ? "Actif" : "Désactivé"}
+                          </button>
+                        </td>
+
+                        <td className="px-6 py-4 text-gray-500 text-xs max-w-xs truncate">
+                          {d.notes || "—"}
+                        </td>
+
+                        <td className="px-6 py-4 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => openEditModal(d)}
+                              className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                              title="Modifier"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </button>
+                            {deleteConfirm === d.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleDelete(d.id)}
+                                  className="px-2 py-1 bg-red-600 text-white rounded text-xs font-bold hover:bg-red-700 cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirm(null)}
+                                  className="p-1 text-gray-400 hover:text-gray-600 rounded cursor-pointer"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setDeleteConfirm(d.id)}
+                                className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                                title="Supprimer"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
         </div>
       </div>
-    </div>
 
       {/* Modal Form */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white">
               <h2 className="font-semibold text-lg flex items-center gap-2">
@@ -518,33 +510,30 @@ function AdminDiscounts() {
                   <button
                     type="button"
                     onClick={() => selectApplyScope("per_booking")}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${
-                      form.applyScope === "per_booking"
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${form.applyScope === "per_booking"
                         ? "bg-amber-500 text-slate-950 border-amber-600 shadow-sm"
                         : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                    }`}
+                      }`}
                   >
                     Par réservation
                   </button>
                   <button
                     type="button"
                     onClick={() => selectApplyScope("per_person")}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${
-                      form.applyScope === "per_person"
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${form.applyScope === "per_person"
                         ? "bg-amber-500 text-slate-950 border-amber-600 shadow-sm"
                         : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                    }`}
+                      }`}
                   >
                     Par personne
                   </button>
                   <button
                     type="button"
                     onClick={() => selectApplyScope("fixed_price")}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${
-                      form.applyScope === "fixed_price"
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-center transition cursor-pointer border ${form.applyScope === "fixed_price"
                         ? "bg-amber-500 text-slate-950 border-amber-600 shadow-sm"
                         : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                    }`}
+                      }`}
                   >
                     Fixed Rate
                   </button>
@@ -711,11 +700,10 @@ function AdminDiscounts() {
                               togglePackSelection(p.id);
                             }
                           }}
-                          className={`flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer select-none transition ${
-                            isSelected
+                          className={`flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer select-none transition ${isSelected
                               ? "bg-blue-100/80 border-blue-400 text-blue-900 font-bold"
                               : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center gap-2 truncate">
                             <input

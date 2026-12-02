@@ -1,7 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import QRCode from "qrcode";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue } from "react";
 import {
   Plus,
   Search,
@@ -25,6 +23,7 @@ import {
   AlertCircle,
   CheckCircle2,
 } from "lucide-react";
+import QRCode from "qrcode";
 import {
   getBookings,
   addBooking,
@@ -34,6 +33,7 @@ import {
   getPacks,
   getCollaborators,
   getDiscountCodes,
+  onAdminRefresh,
   EUR_TO_MAD,
   formatMoney,
   bookingAmountDueMad,
@@ -96,7 +96,6 @@ export const Route = createFileRoute("/admin/bookings")({
 });
 
 function AdminBookings() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -140,6 +139,9 @@ function AdminBookings() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
   const openPricingModal = (b: Booking) => {
@@ -526,29 +528,36 @@ Tangier Latin Festival`;
     window.location.href = `mailto:${encodeURIComponent(b.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
-  const filtered = bookings
-    .filter((b) => statusFilter === "all" || b.status === statusFilter)
-    .filter((b) => {
-      if (!search.trim()) return true;
-      const q = search.trim().toLowerCase();
-      // Also match the source: partner/referral name & code, invite code,
-      // or the source itself ("website", "manual", "referral").
-      const partner = b.collaboratorId
-        ? collaborators.find((c) => c.id === b.collaboratorId)
-        : undefined;
-      return (
-        b.customerName.toLowerCase().includes(q) ||
-        b.ticketCode.toLowerCase().includes(q) ||
-        b.email.toLowerCase().includes(q) ||
-        b.phone.toLowerCase().includes(q) ||
-        b.packName.toLowerCase().includes(q) ||
-        (b.inviteCode ?? "").toLowerCase().includes(q) ||
-        (b.source ?? "").toLowerCase().includes(q) ||
-        (partner?.name.toLowerCase().includes(q) ?? false) ||
-        (partner?.code.toLowerCase().includes(q) ?? false)
-      );
-    })
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const deferredSearch = useDeferredValue(search);
+  const packById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
+  const collabById = useMemo(
+    () => new Map(collaborators.map((c) => [c.id, c])),
+    [collaborators],
+  );
+
+  const filtered = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return bookings
+      .filter((b) => statusFilter === "all" || b.status === statusFilter)
+      .filter((b) => {
+        if (!q) return true;
+        // Also match the source: partner/referral name & code, invite code,
+        // or the source itself ("website", "manual", "referral").
+        const partner = b.collaboratorId ? collabById.get(b.collaboratorId) : undefined;
+        return (
+          b.customerName.toLowerCase().includes(q) ||
+          b.ticketCode.toLowerCase().includes(q) ||
+          b.email.toLowerCase().includes(q) ||
+          b.phone.toLowerCase().includes(q) ||
+          b.packName.toLowerCase().includes(q) ||
+          (b.inviteCode ?? "").toLowerCase().includes(q) ||
+          (b.source ?? "").toLowerCase().includes(q) ||
+          (partner?.name.toLowerCase().includes(q) ?? false) ||
+          (partner?.code.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }, [bookings, statusFilter, deferredSearch, collabById]);
 
   const statusStyles: Record<string, string> = {
     pending: "bg-amber-50 text-amber-700 border-amber-200/80",
@@ -622,17 +631,15 @@ Tangier Latin Festival`;
       )}
 
       {/* Table */}
-      <div className="space-y-1.5">
-        <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement réservations" />
-        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
-          {filtered.length === 0 ? (
-            <div className="px-5 py-16 text-center text-xs text-slate-400">
-              {bookings.length === 0
-                ? "Aucune réservation. Cliquez sur « Ajouter une réservation » pour en créer une."
-                : "Aucune réservation ne correspond aux critères de recherche."}
-            </div>
-          ) : (
-            <div ref={tableContainerRef} className="overflow-x-auto">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+        {filtered.length === 0 ? (
+          <div className="px-5 py-16 text-center text-xs text-slate-400">
+            {bookings.length === 0
+              ? "Aucune réservation. Cliquez sur « Ajouter une réservation » pour en créer une."
+              : "Aucune réservation ne correspond aux critères de recherche."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
               <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
@@ -668,7 +675,7 @@ Tangier Latin Festival`;
                     </td>
                     <td className="px-5 py-3">
                       {(() => {
-                        const pack = packs.find((p) => p.id === b.packId);
+                        const pack = packById.get(b.packId);
                         const name = pack?.name ?? b.packName;
                         // Price locked at booking time (falls back to the pack's current price)
                         const locked = bookingUnitPrice(b, pack);
@@ -830,12 +837,11 @@ Tangier Latin Festival`;
             </table>
           </div>
         )}
-        </div>
       </div>
 
       {/* Ajouter une réservation Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6">
             <div className="flex items-center justify-between mb-6">
               <h3 className="font-display text-lg text-gray-900">Nouvelle réservation</h3>

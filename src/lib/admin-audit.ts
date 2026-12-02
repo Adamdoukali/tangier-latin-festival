@@ -104,6 +104,8 @@ function activeAdmin(explicit?: AdminIdentity | null): AdminIdentity | null {
   return getCurrentAdmin();
 }
 
+let auditReadyCache: { value: boolean; expiresAt: number } | null = null;
+
 /** Best-effort audit recording. A logging outage must never undo the admin's change. */
 export async function recordAdminAction(input: RecordAdminActionInput): Promise<void> {
   const admin = activeAdmin(input.admin);
@@ -182,6 +184,11 @@ export async function getAdminAuditLogs(limit = 500): Promise<AdminAuditLog[]> {
 
 export async function adminAuditDatabaseReady(): Promise<boolean> {
   if (!supabase) return false;
+  if (auditReadyCache && Date.now() < auditReadyCache.expiresAt) {
+    return auditReadyCache.value;
+  }
   const { error } = await supabase.from("admin_audit_logs").select("id").limit(1);
-  return !error;
+  const ready = !error;
+  auditReadyCache = { value: ready, expiresAt: Date.now() + 300_000 };
+  return ready;
 }

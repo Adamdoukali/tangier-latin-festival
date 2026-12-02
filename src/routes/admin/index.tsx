@@ -18,6 +18,7 @@ import {
   getCollaborators,
   getCollaboratorStats,
   getClients,
+  onAdminRefresh,
   formatMoney,
   commissionLabel,
   packRoomCategory,
@@ -63,7 +64,7 @@ function AdminDashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const loadDashboard = async () => {
       const [s, bookings, packs, cs, collabs] = await Promise.all([
         getStats(),
         getBookings(),
@@ -99,14 +100,19 @@ function AdminDashboard() {
           .reduce((s, b) => s + (b.numPeople || 1), 0),
       });
       setRecentBookings(
-        bookings
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        [...bookings]
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
           .slice(0, 5),
       );
-      setCollabStats(cs.sort((a, b) => b.ticketsSold - a.ticketsSold));
-    })();
+      setCollabStats([...cs].sort((a, b) => b.ticketsSold - a.ticketsSold));
+    };
+    loadDashboard();
+    const unsub = onAdminRefresh(() => {
+      loadDashboard();
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, []);
 

@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue } from "react";
 import {
   Plus,
   Pencil,
@@ -30,6 +29,7 @@ import {
   getCollaboratorStats,
   getBookings,
   getPacks,
+  onAdminRefresh,
   addCollaborator,
   updateCollaborator,
   deleteCollaborator,
@@ -153,13 +153,10 @@ function tourismReferralUrl(code: string, lang?: PartnerLanguage): string {
 }
 
 function CollaboratorBookingsModalTable({ partnerBookings }: { partnerBookings: Booking[] }) {
-  const modalTableRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="space-y-1.5">
-      <TopHorizontalScrollbar targetRef={modalTableRef} label="Défilement réservations" stickyTop="top-0" />
-      <div className="border border-gray-200 rounded-xl overflow-hidden">
-        <div ref={modalTableRef} className="overflow-x-auto">
-          <table className="w-full text-sm">
+    <div className="border border-gray-200 rounded-xl overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase text-gray-500">
                 <th className="px-4 py-2.5 text-left">Participant / Client</th>
@@ -224,14 +221,12 @@ function CollaboratorBookingsModalTable({ partnerBookings }: { partnerBookings: 
               })}
             </tbody>
           </table>
-        </div>
       </div>
     </div>
   );
 }
 
 function AdminCollaborators() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<CollaboratorStats[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
@@ -289,6 +284,9 @@ function AdminCollaborators() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
   const openNew = () => {
@@ -444,19 +442,21 @@ function AdminCollaborators() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
+  const deferredSearch = useDeferredValue(search);
+
   // Search filters the table and both collaborator workbook exports.
-  const visibleStats = stats.filter(({ collaborator: c }) => {
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return (
+  const visibleStats = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    if (!q) return stats;
+    return stats.filter(({ collaborator: c }) =>
       c.name.toLowerCase().includes(q) ||
       c.code.toLowerCase().includes(q) ||
       (c.username ?? "").toLowerCase().includes(q) ||
       (c.email ?? "").toLowerCase().includes(q) ||
       (c.phone ?? "").toLowerCase().includes(q) ||
-      (c.notes ?? "").toLowerCase().includes(q)
+      (c.notes ?? "").toLowerCase().includes(q),
     );
-  });
+  }, [stats, deferredSearch]);
 
   const downloadCollaboratorsSummaryXlsx = () => {
     downloadXlsx(
@@ -478,24 +478,50 @@ function AdminCollaborators() {
     );
   };
 
-  // Summary totals for cards
-  const totalConfirmedTickets = stats.reduce((sum, s) => sum + s.ticketsSold, 0);
-  const totalPendingTickets = stats.reduce((sum, s) => sum + (s.pendingTicketsSold || 0), 0);
-  const totalConfirmedRevenue = stats.reduce(
-    (acc, s) => ({ eur: acc.eur + s.revenue.eur, mad: acc.mad + s.revenue.mad }),
-    { eur: 0, mad: 0 },
-  );
-  const totalPendingRevenue = stats.reduce(
-    (acc, s) => ({
-      eur: acc.eur + (s.pendingRevenue?.eur || 0),
-      mad: acc.mad + (s.pendingRevenue?.mad || 0),
-    }),
-    { eur: 0, mad: 0 },
-  );
-  const totalConfirmedPasses = stats.reduce((sum, s) => sum + s.fullPass, 0);
-  const totalPendingPasses = stats.reduce((sum, s) => sum + (s.pendingFullPass || 0), 0);
-  const totalConfirmedExcursions = stats.reduce((sum, s) => sum + (s.excursions || 0), 0);
-  const totalPendingExcursions = stats.reduce((sum, s) => sum + (s.pendingExcursions || 0), 0);
+  // Summary totals for cards (single pass)
+  const {
+    totalConfirmedTickets,
+    totalPendingTickets,
+    totalConfirmedRevenue,
+    totalPendingRevenue,
+    totalConfirmedPasses,
+    totalPendingPasses,
+    totalConfirmedExcursions,
+    totalPendingExcursions,
+  } = useMemo(() => {
+    let confirmedTickets = 0;
+    let pendingTickets = 0;
+    let confEur = 0;
+    let confMad = 0;
+    let pendEur = 0;
+    let pendMad = 0;
+    let confPasses = 0;
+    let pendPasses = 0;
+    let confExc = 0;
+    let pendExc = 0;
+    for (const s of stats) {
+      confirmedTickets += s.ticketsSold;
+      pendingTickets += s.pendingTicketsSold || 0;
+      confEur += s.revenue.eur;
+      confMad += s.revenue.mad;
+      pendEur += s.pendingRevenue?.eur || 0;
+      pendMad += s.pendingRevenue?.mad || 0;
+      confPasses += s.fullPass;
+      pendPasses += s.pendingFullPass || 0;
+      confExc += s.excursions || 0;
+      pendExc += s.pendingExcursions || 0;
+    }
+    return {
+      totalConfirmedTickets: confirmedTickets,
+      totalPendingTickets: pendingTickets,
+      totalConfirmedRevenue: { eur: confEur, mad: confMad },
+      totalPendingRevenue: { eur: pendEur, mad: pendMad },
+      totalConfirmedPasses: confPasses,
+      totalPendingPasses: pendPasses,
+      totalConfirmedExcursions: confExc,
+      totalPendingExcursions: pendExc,
+    };
+  }, [stats]);
 
   return (
     <div className="space-y-6">
@@ -760,18 +786,16 @@ function AdminCollaborators() {
       </div>
 
       {/* Table */}
-      <div className="space-y-1.5">
-        <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement collaborateurs" />
-        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
-          {loading ? (
-            <div className="px-5 py-16 text-center text-xs text-slate-400">Chargement…</div>
-          ) : visibleStats.length === 0 ? (
-            <div className="px-5 py-16 text-center text-xs text-slate-400">
-              <Users className="h-8 w-8 mx-auto mb-2 text-slate-300" />
-              Aucun collaborateur. Cliquez sur « Ajouter un collaborateur » pour créer le premier.
-            </div>
-          ) : (
-            <div ref={tableContainerRef} className="overflow-x-auto">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+        {loading ? (
+          <div className="px-5 py-16 text-center text-xs text-slate-400">Chargement…</div>
+        ) : visibleStats.length === 0 ? (
+          <div className="px-5 py-16 text-center text-xs text-slate-400">
+            <Users className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+            Aucun collaborateur. Cliquez sur « Ajouter un collaborateur » pour créer le premier.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
@@ -1052,7 +1076,6 @@ function AdminCollaborators() {
               </table>
             </div>
           )}
-        </div>
       </div>
 
       {/* Supplied collaborator summary and detailed financial templates. */}
@@ -1075,7 +1098,7 @@ function AdminCollaborators() {
 
       {/* Add / Edit Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6">
             <div className="flex items-center justify-between mb-6">
               <h3 className="font-display text-lg text-gray-900">

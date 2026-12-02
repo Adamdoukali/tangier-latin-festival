@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue } from "react";
 import {
   Users,
   Search,
@@ -26,6 +25,7 @@ import {
   getBookings,
   getPacks,
   getCollaborators,
+  onAdminRefresh,
   guestDetailsColumnReady,
   updateBooking,
   getClients,
@@ -115,7 +115,6 @@ function getClientPackBadge(packName: string = "") {
 }
 
 function AdminClients() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -183,41 +182,68 @@ function AdminClients() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
-  const allClients = getClients(bookings, packs, collaborators);
+  const deferredSearch = useDeferredValue(search);
 
-  // Quick stats
-  const moroccanCount = allClients.filter((c) => c.origin === "morocco").length;
-  const internationalCount = allClients.filter((c) => c.origin === "international").length;
-  const artistCount = allClients.filter((c) => c.isArtist).length;
-  const missingContactCount = allClients.filter((c) => !c.email.trim() || !c.phone.trim()).length;
+  const allClients = useMemo(
+    () => getClients(bookings, packs, collaborators),
+    [bookings, packs, collaborators],
+  );
+
+  const bookingById = useMemo(() => new Map(bookings.map((b) => [b.id, b])), [bookings]);
+  const packById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
+
+  // Quick stats (single pass)
+  const { moroccanCount, internationalCount, artistCount, missingContactCount } = useMemo(() => {
+    let morocco = 0;
+    let intl = 0;
+    let artist = 0;
+    let missing = 0;
+    for (const c of allClients) {
+      if (c.origin === "morocco") morocco++;
+      else intl++;
+      if (c.isArtist) artist++;
+      if (!c.email.trim() || !c.phone.trim()) missing++;
+    }
+    return {
+      moroccanCount: morocco,
+      internationalCount: intl,
+      artistCount: artist,
+      missingContactCount: missing,
+    };
+  }, [allClients]);
 
   // Filtered Clients
-  const filteredClients = allClients.filter((c) => {
-    if (originFilter === "morocco" && c.origin !== "morocco") return false;
-    if (originFilter === "international" && c.origin !== "international") return false;
-    if (originFilter === "artist" && !c.isArtist) return false;
-    if (missingContactOnly && c.email.trim() && c.phone.trim()) return false;
+  const filteredClients = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return allClients.filter((c) => {
+      if (originFilter === "morocco" && c.origin !== "morocco") return false;
+      if (originFilter === "international" && c.origin !== "international") return false;
+      if (originFilter === "artist" && !c.isArtist) return false;
+      if (missingContactOnly && c.email.trim() && c.phone.trim()) return false;
 
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return (
-      c.fullName.toLowerCase().includes(q) ||
-      c.firstName.toLowerCase().includes(q) ||
-      c.lastName.toLowerCase().includes(q) ||
-      c.email.toLowerCase().includes(q) ||
-      c.phone.toLowerCase().includes(q) ||
-      c.country.toLowerCase().includes(q) ||
-      c.ticketCode.toLowerCase().includes(q) ||
-      (c.roomNumber ?? "").toLowerCase().includes(q) ||
-      (c.roomType ?? "").toLowerCase().includes(q) ||
-      (c.collaboratorName ?? "").toLowerCase().includes(q)
-    );
-  });
+      if (!q) return true;
+      return (
+        c.fullName.toLowerCase().includes(q) ||
+        c.firstName.toLowerCase().includes(q) ||
+        c.lastName.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.country.toLowerCase().includes(q) ||
+        c.ticketCode.toLowerCase().includes(q) ||
+        (c.roomNumber ?? "").toLowerCase().includes(q) ||
+        (c.roomType ?? "").toLowerCase().includes(q) ||
+        (c.collaboratorName ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [allClients, originFilter, missingContactOnly, deferredSearch]);
 
   const handleToggleArtist = async (client: ClientGuest) => {
-    const targetBooking = bookings.find((b) => b.id === client.bookingId);
+    const targetBooking = bookingById.get(client.bookingId);
     if (!targetBooking) return;
     try {
       await setClientArtistStatus(targetBooking, client.guestIndex, !client.isArtist, packs);
@@ -228,8 +254,8 @@ function AdminClients() {
   };
 
   const openEditModal = (client: ClientGuest) => {
-    const targetBooking = bookings.find((b) => b.id === client.bookingId);
-    const targetPack = targetBooking ? packs.find((p) => p.id === targetBooking.packId) : null;
+    const targetBooking = bookingById.get(client.bookingId);
+    const targetPack = targetBooking ? packById.get(targetBooking.packId) ?? null : null;
     const lockedPrice = targetBooking
       ? bookingUnitPrice(targetBooking, targetPack)
       : { amount: 0, currency: "EUR" as const };
@@ -651,11 +677,9 @@ function AdminClients() {
           Aucun client ne correspond aux critères de recherche.
         </div>
       ) : (
-        <div className="space-y-1.5">
-          <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement clients" />
-          <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
-            <div ref={tableContainerRef} className="overflow-x-auto">
-              <table className="w-full text-xs">
+        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
                   <th className="px-4 py-3 text-left font-medium">#</th>
@@ -836,14 +860,13 @@ function AdminClients() {
                 ))}
               </tbody>
             </table>
-          </div>
         </div>
       </div>
       )}
 
       {/* Edit Client Modal */}
       {editingClient && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">

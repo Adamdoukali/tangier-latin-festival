@@ -32,6 +32,7 @@ import {
   reorderPacks,
   isModifierPack,
   buildModifierPackUrl,
+  onAdminRefresh,
   type Pack,
 } from "@/lib/admin-store";
 import { supabase } from "@/lib/supabase";
@@ -141,8 +142,11 @@ function AdminPacks() {
   const [previewCategory, setPreviewCategory] = useState<string | null>(null);
 
   const reload = async () => {
-    setPacks(await getPacks());
-    if (supabase) {
+    const loaded = await getPacks();
+    setPacks(loaded);
+    if (loaded.length > 0) {
+      setDbEmpty(false);
+    } else if (supabase) {
       const { data, error } = await supabase.from("packs").select("id").limit(1);
       setDbEmpty(!error && (data ?? []).length === 0);
     }
@@ -150,6 +154,9 @@ function AdminPacks() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

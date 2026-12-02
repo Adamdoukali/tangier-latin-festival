@@ -17,8 +17,10 @@ import {
   Menu,
   X,
   LogOut,
+  RefreshCw,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { triggerAdminRefresh } from "@/lib/admin-store";
 import {
   clearStaleLocalAdminData,
   getAuthStatus,
@@ -63,8 +65,18 @@ function AdminLayout() {
   const isLoginPage = location.pathname === "/admin/login";
   const currentAdmin = mounted ? getCurrentAdmin() : null;
 
+  const [refreshing, setRefreshing] = useState(false);
+
   useEffect(() => {
     clearStaleLocalAdminData();
+    if (typeof document !== "undefined" && !document.getElementById("tlf-admin-fonts")) {
+      const link = document.createElement("link");
+      link.id = "tlf-admin-fonts";
+      link.rel = "stylesheet";
+      link.href =
+        "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap";
+      document.head.appendChild(link);
+    }
     setMounted(true);
   }, []);
 
@@ -101,11 +113,10 @@ function AdminLayout() {
           "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
       }}
     >
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');`}</style>
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -217,7 +228,7 @@ function AdminLayout() {
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0 bg-slate-50">
         {/* Top bar */}
-        <header className="sticky top-0 z-30 h-14 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-6 flex items-center gap-4 shrink-0">
+        <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200/80 px-6 flex items-center gap-4 shrink-0">
           <button
             onClick={() => setSidebarOpen(true)}
             className="lg:hidden text-slate-600 hover:text-slate-900 transition-colors cursor-pointer p-1 -ml-1 rounded-md"
@@ -231,19 +242,34 @@ function AdminLayout() {
               {[...navItems, ...scannerNavItems].find((n) => isActive(n.to, n.exact))?.label ?? "Administration"}
             </h1>
           </div>
-          {currentAdmin && (
-            <div className="ml-auto min-w-0 flex items-center gap-2.5">
-              <div className="text-right">
-                <p className="truncate text-xs font-medium text-slate-800">{currentAdmin.name}</p>
-                <p className="hidden truncate text-[11px] text-slate-400 sm:block">
-                  {currentAdmin.email}
-                </p>
+          <div className="ml-auto min-w-0 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setRefreshing(true);
+                triggerAdminRefresh();
+                setTimeout(() => setRefreshing(false), 500);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+              title="Recharger les dernières données depuis la base"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Actualiser</span>
+            </button>
+            {currentAdmin && (
+              <div className="min-w-0 flex items-center gap-2.5">
+                <div className="text-right">
+                  <p className="truncate text-xs font-medium text-slate-800">{currentAdmin.name}</p>
+                  <p className="hidden truncate text-[11px] text-slate-400 sm:block">
+                    {currentAdmin.email}
+                  </p>
+                </div>
+                <div className="h-7 w-7 rounded-full bg-amber-500 border border-amber-400 grid place-items-center text-xs font-bold text-zinc-950 shadow-2xs">
+                  {currentAdmin.name.trim().charAt(0).toUpperCase()}
+                </div>
               </div>
-              <div className="h-7 w-7 rounded-full bg-amber-500 border border-amber-400 grid place-items-center text-xs font-bold text-zinc-950 shadow-2xs">
-                {currentAdmin.name.trim().charAt(0).toUpperCase()}
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </header>
 
         {/* Page content */}

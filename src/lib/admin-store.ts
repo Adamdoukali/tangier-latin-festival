@@ -734,6 +734,106 @@ const collabFromRow = (r: any): Collaborator => ({
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+const STORE_CACHE_TTL_MS = 25_000;
+const SCHEMA_CACHE_TTL_MS = 300_000;
+const ADMIN_REFRESH_EVENT = "tlf-admin-refresh";
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const readCache = new Map<string, CacheEntry<unknown>>();
+const inFlightReads = new Map<string, Promise<unknown>>();
+const cacheGen = new Map<string, number>();
+
+/** Clear in-memory table/schema caches so subsequent reads fetch fresh DB state. */
+export function invalidateAdminCache(keys?: string[]): void {
+  if (!keys || keys.length === 0) {
+    for (const k of readCache.keys()) cacheGen.set(k, (cacheGen.get(k) ?? 0) + 1);
+    for (const k of inFlightReads.keys()) cacheGen.set(k, (cacheGen.get(k) ?? 0) + 1);
+    readCache.clear();
+    inFlightReads.clear();
+    return;
+  }
+  for (const key of keys) {
+    cacheGen.set(key, (cacheGen.get(key) ?? 0) + 1);
+    readCache.delete(key);
+    inFlightReads.delete(key);
+  }
+}
+
+export function triggerAdminRefresh(): void {
+  invalidateAdminCache();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ADMIN_REFRESH_EVENT));
+  }
+}
+
+export function onAdminRefresh(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(ADMIN_REFRESH_EVENT, handler);
+  return () => window.removeEventListener(ADMIN_REFRESH_EVENT, handler);
+}
+
+async function cachedDbRead<T>(
+  key: string,
+  ttlMs: number,
+  loader: () => Promise<T>,
+  fallback: T,
+): Promise<T> {
+  const now = Date.now();
+  const cached = readCache.get(key);
+  if (cached && now < cached.expiresAt) {
+    return cached.value as T;
+  }
+  const existingFlight = inFlightReads.get(key) as Promise<T> | undefined;
+  if (existingFlight) return existingFlight;
+
+  const startGen = cacheGen.get(key) ?? 0;
+  const flight = loader()
+    .then((result) => {
+      if ((cacheGen.get(key) ?? 0) === startGen) {
+        readCache.set(key, { value: result, expiresAt: Date.now() + ttlMs });
+      }
+      return result;
+    })
+    .catch((e) => {
+      warn(key, e);
+      return fallback;
+    })
+    .finally(() => {
+      inFlightReads.delete(key);
+    });
+
+  inFlightReads.set(key, flight);
+  return flight;
+}
+
+async function cachedSchemaProbe(key: string, loader: () => Promise<boolean>): Promise<boolean> {
+  if (!useDb()) return true;
+  const cacheKey = `schema:${key}`;
+  const now = Date.now();
+  const cached = readCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return cached.value as boolean;
+  }
+  const existingFlight = inFlightReads.get(cacheKey) as Promise<boolean> | undefined;
+  if (existingFlight) return existingFlight;
+
+  const flight = loader()
+    .then((ready) => {
+      readCache.set(cacheKey, { value: ready, expiresAt: Date.now() + SCHEMA_CACHE_TTL_MS });
+      return ready;
+    })
+    .finally(() => {
+      inFlightReads.delete(cacheKey);
+    });
+
+  inFlightReads.set(cacheKey, flight);
+  return flight;
+}
+
 // Insert that tolerates a DB that hasn't run the latest supabase/*.sql:
 // when the error complains about an unknown column, retry without the
 // column(s) it actually names — never strip the others, they may be fine.
@@ -754,6 +854,7 @@ async function insertRow(
     ({ data, error } = await supabase!.from(table).insert(attempt).select().single());
   }
   if (error) throw error;
+  invalidateAdminCache([table]);
   return data as Record<string, unknown>;
 }
 
@@ -886,17 +987,19 @@ function getLocalPacks(): Pack[] {
 export async function getPacks(): Promise<Pack[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("packs")
-        .select("*")
-        .order("created_at", { ascending: true });
-      if (error) throw error;
-      return sortPacks((data ?? []).map(packFromRow));
-    } catch (e) {
-      warn("getPacks", e);
-      return [];
-    }
+    return cachedDbRead(
+      "packs",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("packs")
+          .select("*")
+          .order("created_at", { ascending: true });
+        if (error) throw error;
+        return sortPacks((data ?? []).map(packFromRow));
+      },
+      [],
+    );
   }
   return sortPacks(getLocalPacks());
 }
@@ -904,9 +1007,10 @@ export async function getPacks(): Promise<Pack[]> {
 /** True when the packs table has the sort_order column
  *  (created by supabase/pack-order.sql). */
 export async function hasPackOrderColumn(): Promise<boolean> {
-  if (!useDb()) return true; // local mode stores it fine
-  const { error } = await supabase!.from("packs").select("sort_order").limit(1);
-  return !error;
+  return cachedSchemaProbe("packs:sort_order", async () => {
+    const { error } = await supabase!.from("packs").select("sort_order").limit(1);
+    return !error;
+  });
 }
 
 /** Persist a full display order following the given id list.
@@ -946,6 +1050,7 @@ export async function reorderPacks(orderedIds: string[]): Promise<boolean> {
         return false;
       }
     }
+    invalidateAdminCache(["packs"]);
     await recordAdminAction({
       action: "reorder",
       section: "Packs",
@@ -971,6 +1076,7 @@ export async function reorderPacks(orderedIds: string[]): Promise<boolean> {
       return false;
     }
   }
+  invalidateAdminCache(["packs"]);
   await recordAdminAction({
     action: "reorder",
     section: "Packs",
@@ -1046,6 +1152,7 @@ export async function updatePack(
           .single());
       }
       if (error) throw error;
+      invalidateAdminCache(["packs"]);
       const updated = packFromRow(data);
       await recordAdminAction({
         action: "update",
@@ -1086,6 +1193,7 @@ export async function deletePack(id: string): Promise<boolean> {
     try {
       const { error } = await supabase!.from("packs").delete().eq("id", id);
       if (error) throw error;
+      invalidateAdminCache(["packs"]);
       await recordAdminAction({
         action: "delete",
         section: "Packs",
@@ -1136,6 +1244,7 @@ export async function seedPacksToDb(): Promise<number> {
     throw firstError;
   }
   if (inserted > 0) {
+    invalidateAdminCache(["packs"]);
     await recordAdminAction({
       action: "create",
       section: "Packs",
@@ -1168,17 +1277,19 @@ function bookingAuditLabel(booking: Pick<Booking, "customerName" | "ticketCode">
 export async function getBookings(): Promise<Booking[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("bookings")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return (data ?? []).map(bookingFromRow);
-    } catch (e) {
-      warn("getBookings", e);
-      return [];
-    }
+    return cachedDbRead(
+      "bookings",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("bookings")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data ?? []).map(bookingFromRow);
+      },
+      [],
+    );
   }
   return readStore<Booking>(BOOKINGS_KEY);
 }
@@ -1474,6 +1585,7 @@ export async function updateBookingTransfer(
         .select()
         .single();
       if (error) throw error;
+      invalidateAdminCache(["bookings"]);
       const updated = bookingFromRow(data);
       await recordAdminAction({
         action: "update",
@@ -1557,6 +1669,7 @@ export async function updateBooking(
         .select()
         .single();
       if (error) throw error;
+      invalidateAdminCache(["bookings"]);
       const updated = bookingFromRow(data);
       await recordAdminAction({
         action: "update",
@@ -1619,6 +1732,7 @@ export async function updateBookingStatus(
       }
       throw new Error(error.message || "Could not update the booking status.");
     }
+    invalidateAdminCache(["bookings"]);
     const updated = bookingFromRow(data);
     await recordAdminAction({
       action: "status",
@@ -1656,6 +1770,7 @@ export async function deleteBooking(id: string): Promise<boolean> {
     try {
       const { error } = await supabase!.from("bookings").delete().eq("id", id);
       if (error) throw error;
+      invalidateAdminCache(["bookings"]);
       await recordAdminAction({
         action: "delete",
         section: before ? bookingAuditSection(before) : "Bookings",
@@ -1690,17 +1805,19 @@ export async function deleteBooking(id: string): Promise<boolean> {
 export async function getDiscountCodes(): Promise<DiscountCode[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("discount_codes")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return (data ?? []).map(discountFromRow);
-    } catch (e) {
-      warn("getDiscountCodes", e);
-      return [];
-    }
+    return cachedDbRead(
+      "discount_codes",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("discount_codes")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data ?? []).map(discountFromRow);
+      },
+      [],
+    );
   }
   return readStore<DiscountCode>(DISCOUNTS_KEY);
 }
@@ -1798,6 +1915,7 @@ export async function updateDiscountCode(
         .select()
         .single();
       if (error) throw error;
+      invalidateAdminCache(["discount_codes"]);
       const updated = discountFromRow(data);
       await recordAdminAction({
         action: "update",
@@ -1840,6 +1958,7 @@ export async function deleteDiscountCode(id: string): Promise<boolean> {
     try {
       const { error } = await supabase!.from("discount_codes").delete().eq("id", id);
       if (error) throw error;
+      invalidateAdminCache(["discount_codes"]);
       await recordAdminAction({
         action: "delete",
         section: "Discounts",
@@ -1991,17 +2110,19 @@ export async function validateDiscountCode(
 export async function getInvites(): Promise<Invite[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("invites")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return (data ?? []).map(inviteFromRow);
-    } catch (e) {
-      warn("getInvites", e);
-      return [];
-    }
+    return cachedDbRead(
+      "invites",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("invites")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data ?? []).map(inviteFromRow);
+      },
+      [],
+    );
   }
   return readStore<Invite>(INVITES_KEY);
 }
@@ -2090,6 +2211,7 @@ export async function markInviteUsed(id: string): Promise<Invite | null> {
         .select()
         .single();
       if (error) throw error;
+      invalidateAdminCache(["invites"]);
       const updated = inviteFromRow(data);
       await recordAdminAction({
         action: "status",
@@ -2130,6 +2252,7 @@ export async function deleteInvite(id: string): Promise<boolean> {
     try {
       const { error } = await supabase!.from("invites").delete().eq("id", id);
       if (error) throw error;
+      invalidateAdminCache(["invites"]);
       await recordAdminAction({
         action: "delete",
         section: "QR Invites",
@@ -2251,6 +2374,7 @@ export async function redeemInvite(
       });
 
       await supabase!.from("invites").update({ booking_id: booking.id }).eq("id", invite.id);
+      invalidateAdminCache(["invites"]);
       return { success: true, booking };
     } catch (e) {
       warn("redeemInvite", e);
@@ -2289,55 +2413,62 @@ export async function redeemInvite(
 
 /** True when the collaborators table exists in the database. */
 export async function collaboratorsReady(): Promise<boolean> {
-  if (!useDb()) return true; // local mode always "works"
-  const { error } = await supabase!.from("collaborators").select("id").limit(1);
-  return !error;
+  return cachedSchemaProbe("collaborators:table", async () => {
+    const { error } = await supabase!.from("collaborators").select("id").limit(1);
+    return !error;
+  });
 }
 
 /** True when the commission_type/commission_currency columns exist
  *  (created by supabase/commission.sql). While they're missing, the
  *  per-person / MAD choices can't be saved. */
 export async function commissionColumnsReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("collaborators").select("commission_type").limit(1);
-  return !error;
+  return cachedSchemaProbe("collaborators:commission_type", async () => {
+    const { error } = await supabase!.from("collaborators").select("commission_type").limit(1);
+    return !error;
+  });
 }
 
 /** True when the language column exists (supabase/partner-language.sql). */
 export async function languageColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("collaborators").select("language").limit(1);
-  return !error;
+  return cachedSchemaProbe("collaborators:language", async () => {
+    const { error } = await supabase!.from("collaborators").select("language").limit(1);
+    return !error;
+  });
 }
 
 /** True when the mission columns exist (supabase/partner-missions.sql). */
 export async function missionColumnsReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("collaborators").select("mission_goal").limit(1);
-  return !error;
+  return cachedSchemaProbe("collaborators:mission_goal", async () => {
+    const { error } = await supabase!.from("collaborators").select("mission_goal").limit(1);
+    return !error;
+  });
 }
 
 /** True when the split-rate columns exist (supabase/commission-rates.sql). */
 export async function commissionRatesReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("collaborators").select("commission_double").limit(1);
-  return !error;
+  return cachedSchemaProbe("collaborators:commission_double", async () => {
+    const { error } = await supabase!.from("collaborators").select("commission_double").limit(1);
+    return !error;
+  });
 }
 
 export async function getCollaborators(): Promise<Collaborator[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("collaborators")
-        .select("*")
-        .order("created_at", { ascending: true });
-      if (error) throw error;
-      return (data ?? []).map(collabFromRow);
-    } catch (e) {
-      warn("getCollaborators", e);
-      return [];
-    }
+    return cachedDbRead(
+      "collaborators",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("collaborators")
+          .select("*")
+          .order("created_at", { ascending: true });
+        if (error) throw error;
+        return (data ?? []).map(collabFromRow);
+      },
+      [],
+    );
   }
   return readStore<Collaborator>(COLLABS_KEY);
 }
@@ -2722,6 +2853,7 @@ export async function updateCollaborator(
           .single());
       }
       if (error) throw error;
+      invalidateAdminCache(["collaborators"]);
       const updated = collabFromRow(data);
       await recordAdminAction({
         action: updates.active !== undefined ? "status" : "update",
@@ -2768,6 +2900,7 @@ export async function deleteCollaborator(id: string): Promise<boolean> {
     try {
       const { error } = await supabase!.from("collaborators").delete().eq("id", id);
       if (error) throw error;
+      invalidateAdminCache(["collaborators"]);
       await recordAdminAction({
         action: "delete",
         section: "Collaborators",
@@ -3123,16 +3256,18 @@ export function guestBraceletsGiven(booking: Booking): boolean[] {
 
 /** True when the bracelet_given column exists (supabase/bracelet-given.sql). */
 export async function braceletGivenColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("bookings").select("bracelet_given").limit(1);
-  return !error;
+  return cachedSchemaProbe("bookings:bracelet_given", async () => {
+    const { error } = await supabase!.from("bookings").select("bracelet_given").limit(1);
+    return !error;
+  });
 }
 
 /** True when the room_number column exists (supabase/room-number.sql). */
 export async function roomNumberColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("bookings").select("room_number").limit(1);
-  return !error;
+  return cachedSchemaProbe("bookings:room_number", async () => {
+    const { error } = await supabase!.from("bookings").select("room_number").limit(1);
+    return !error;
+  });
 }
 
 /** Set (or clear) the real hotel room number of a booking. */
@@ -3153,6 +3288,7 @@ export async function updateBookingRoomNumber(
       }
       throw new Error(error.message || "Could not save the room number.");
     }
+    invalidateAdminCache(["bookings"]);
     await recordAdminAction({
       action: "update",
       section: "Hotel",
@@ -3202,9 +3338,10 @@ export const ROOM_TYPES: RoomTypeOption[] = [
 
 /** True when the room_type column exists (supabase/room-type.sql). */
 export async function roomTypeColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("bookings").select("room_type").limit(1);
-  return !error;
+  return cachedSchemaProbe("bookings:room_type", async () => {
+    const { error } = await supabase!.from("bookings").select("room_type").limit(1);
+    return !error;
+  });
 }
 
 /** Set (or clear) the hotel room type of a booking. */
@@ -3222,6 +3359,7 @@ export async function updateBookingRoomType(id: string, roomType: string | null)
       }
       throw new Error(error.message || "Could not save the room type.");
     }
+    invalidateAdminCache(["bookings"]);
     await recordAdminAction({
       action: "update",
       section: "Hotel",
@@ -3294,9 +3432,10 @@ export interface ClientGuest {
 
 /** True when the guest_details column exists (supabase/guest-details.sql). */
 export async function guestDetailsColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("bookings").select("guest_details").limit(1);
-  return !error;
+  return cachedSchemaProbe("bookings:guest_details", async () => {
+    const { error } = await supabase!.from("bookings").select("guest_details").limit(1);
+    return !error;
+  });
 }
 
 /** Set (or update) the per-guest details JSON of a booking. */
@@ -3320,6 +3459,7 @@ export async function updateBookingGuestDetails(
       }
       throw new Error(error.message || "Could not save guest details.");
     }
+    invalidateAdminCache(["bookings"]);
     await recordAdminAction({
       action: "update",
       section: "Clients",
@@ -3368,20 +3508,24 @@ export function getClients(
   collaborators: Collaborator[] = [],
 ): ClientGuest[] {
   const clients: ClientGuest[] = [];
+  const collabById = new Map<string, Collaborator>();
+  for (const c of collaborators) collabById.set(c.id, c);
+  const createdMsByBooking = new Map<string, number>();
 
   for (const b of bookings) {
     if (b.status === "declined") continue;
     const count = bookingPeopleCount(b, packs);
     const overrides = parseGuestDetails(b.guestDetails);
-    const partner = b.collaboratorId
-      ? collaborators.find((c) => c.id === b.collaboratorId)
-      : undefined;
+    const partner = b.collaboratorId ? collabById.get(b.collaboratorId) : undefined;
     const names = b.customerName
       .split(/\s*&\s*/)
       .map((g) => g.trim())
       .filter(Boolean);
 
     const defaultOrigin = guestOrigin(b);
+    createdMsByBooking.set(b.id, Date.parse(b.createdAt) || 0);
+    const bracelets = guestBracelets(b, packs);
+    const artistBooking = isArtistInviteOrBooking(b, packs);
 
     for (let gi = 0; gi < count; gi++) {
       const ov = overrides[gi] ?? {};
@@ -3408,14 +3552,13 @@ export function getClients(
       const checkedInAt = ov.checkedInAt || (b.status === "checked-in" ? b.createdAt : undefined);
       const notes = ov.notes !== undefined ? ov.notes : gi === 0 ? b.notes || "" : "";
 
-      const bracelets = guestBracelets(b, packs);
       const guestBracelet = bracelets[gi] || "none";
       const isArtist =
         guestBracelet === "artist"
           ? true
           : ov.isArtist !== undefined
             ? Boolean(ov.isArtist)
-            : isArtistInviteOrBooking(b, packs);
+            : artistBooking;
 
       clients.push({
         id: `${b.id}-${gi}`,
@@ -3446,7 +3589,9 @@ export function getClients(
     }
   }
 
-  return clients.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return clients.sort(
+    (a, b) => (createdMsByBooking.get(b.bookingId) ?? 0) - (createdMsByBooking.get(a.bookingId) ?? 0),
+  );
 }
 
 /** Explicitly mark or unmark a client guest as an Artist, updating guest details and bracelet */
@@ -3510,6 +3655,7 @@ export async function setGuestBraceletGiven(
       }
       throw new Error(error.message || "Could not save the bracelet status.");
     }
+    invalidateAdminCache(["bookings"]);
     await recordAdminAction({
       action: "status",
       section: "Bracelets",
@@ -3542,9 +3688,10 @@ export async function setGuestBraceletGiven(
 
 /** True when the bracelet column exists (supabase/bracelets.sql). */
 export async function braceletColumnReady(): Promise<boolean> {
-  if (!useDb()) return true;
-  const { error } = await supabase!.from("bookings").select("bracelet").limit(1);
-  return !error;
+  return cachedSchemaProbe("bookings:bracelet", async () => {
+    const { error } = await supabase!.from("bookings").select("bracelet").limit(1);
+    return !error;
+  });
 }
 
 /** Set (or clear with null) a booking's raw bracelet value. */
@@ -3561,6 +3708,7 @@ export async function updateBookingBracelet(id: string, bracelet: string | null)
       }
       throw new Error(error.message || "Could not save the bracelet category.");
     }
+    invalidateAdminCache(["bookings"]);
     await recordAdminAction({
       action: "update",
       section: "Bracelets",
@@ -4732,18 +4880,20 @@ function isMissingPaymentsSetup(e: unknown): boolean {
 export async function getPayments(): Promise<BookingPayment[]> {
   if (hasConfiguredDb()) {
     if (!useDb()) return [];
-    try {
-      const { data, error } = await supabase!
-        .from("booking_payments")
-        .select("*")
-        .order("paid_at", { ascending: false })
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return (data ?? []).map(paymentFromRow);
-    } catch (e) {
-      warn("getPayments", e);
-      return [];
-    }
+    return cachedDbRead(
+      "booking_payments",
+      STORE_CACHE_TTL_MS,
+      async () => {
+        const { data, error } = await supabase!
+          .from("booking_payments")
+          .select("*")
+          .order("paid_at", { ascending: false })
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        return (data ?? []).map(paymentFromRow);
+      },
+      [],
+    );
   }
   return readStore<BookingPayment>(PAYMENTS_KEY).sort((a, b) =>
     (b.paidAt + b.createdAt).localeCompare(a.paidAt + a.createdAt),
@@ -4848,6 +4998,7 @@ export async function markPaymentReceiptSent(id: string): Promise<void> {
       .update({ receipt_sent_at: at })
       .eq("id", id);
     if (error) warn("markPaymentReceiptSent", error);
+    invalidateAdminCache(["booking_payments"]);
     return;
   }
   const all = readStore<BookingPayment>(PAYMENTS_KEY);
@@ -4867,6 +5018,7 @@ export async function deletePayment(
     try {
       const { error } = await supabase!.from("booking_payments").delete().eq("id", payment.id);
       if (error) throw error;
+      invalidateAdminCache(["booking_payments"]);
       if (payment.proofPath && !payment.proofPath.startsWith("data:")) {
         await supabase!.storage.from(PROOF_BUCKET).remove([payment.proofPath]);
       }

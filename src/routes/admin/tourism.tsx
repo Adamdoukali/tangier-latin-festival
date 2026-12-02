@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Compass,
   MapPin,
@@ -28,6 +27,7 @@ import {
   getBookings,
   getPacks,
   getCollaborators,
+  onAdminRefresh,
   addBooking,
   updateBookingStatus,
   updateBooking,
@@ -135,7 +135,6 @@ function parseGuests(b: Booking): string[] {
 }
 
 function AdminTourismPage() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -190,6 +189,9 @@ function AdminTourismPage() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
   const copy = (id: string, text: string) => {
@@ -721,9 +723,7 @@ function AdminTourismPage() {
             </p>
           </div>
         ) : (
-          <div className="space-y-1.5 p-3.5 pt-2">
-            <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement excursions" />
-            <div ref={tableContainerRef} className="overflow-x-auto rounded-b-xl">
+          <div className="overflow-x-auto rounded-b-xl">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200/80 bg-slate-50/75 text-slate-500">
@@ -905,13 +905,12 @@ function AdminTourismPage() {
                 </tbody>
               </table>
             </div>
-          </div>
         )}
       </div>
 
       {/* Nouvelle réservation d’excursion Modal */}
       {showNewModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>

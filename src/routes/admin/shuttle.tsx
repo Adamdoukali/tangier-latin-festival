@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Bus,
   Plane,
@@ -33,6 +32,7 @@ import {
   getBookings,
   getPacks,
   getCollaborators,
+  onAdminRefresh,
   addBooking,
   updateBooking,
   updateBookingTransfer,
@@ -110,7 +110,6 @@ function TransferPartnerBadge({
 }
 
 function AdminShuttlePage() {
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -176,6 +175,9 @@ function AdminShuttlePage() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
 
   // Filter bookings that requested shuttle transfer or have transfer fields
@@ -1261,10 +1263,8 @@ function AdminShuttlePage() {
         </div>
       ) : (
         /* ALL TRANSFERS TABLE VIEW */
-        <div className="space-y-1.5">
-          <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement navettes" />
-          <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
-            <div ref={tableContainerRef} className="overflow-x-auto">
+        <div className="rounded-xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50/75 border-b border-slate-200/80 text-slate-500">
                 <tr>
@@ -1370,12 +1370,11 @@ function AdminShuttlePage() {
             </table>
           </div>
         </div>
-        </div>
       )}
 
       {/* Modifier le transfert Modal */}
       {editingBooking && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
               <div>

@@ -1,6 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { TopHorizontalScrollbar } from "@/components/TopHorizontalScrollbar";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useDeferredValue,
+  memo,
+} from "react";
 import {
   BedDouble,
   Bed,
@@ -22,6 +28,7 @@ import {
   getPacks,
   getCollaborators,
   getClients,
+  onAdminRefresh,
   packRoomCategory,
   bookingPeopleCount,
   perPersonRate,
@@ -60,318 +67,48 @@ interface Room {
   partner: Collaborator | undefined;
 }
 
-function AdminHotel() {
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [packs, setPacks] = useState<Pack[]>([]);
-  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
-  const [originFilter, setOriginFilter] = useState<"all" | "morocco" | "international">("all");
-  const [includePending, setIncludePending] = useState(false);
-  const [search, setSearch] = useState("");
-  const [roomReady, setRoomReady] = useState(true);
-  const [roomTypeReady, setRoomTypeReady] = useState(true);
-  const [error, setError] = useState("");
-  // Bumped after a failed save so uncontrolled room inputs re-mount and
-  // show the real stored value instead of the unsaved typed text.
-  const [resetKey, setResetKey] = useState(0);
-  const [loading, setLoading] = useState(true);
+const ROOM_STATUS_STYLES: Record<string, string> = {
+  pending: "bg-amber-100 text-amber-700 border-amber-200",
+  confirmed: "bg-emerald-100 text-emerald-700 border-emerald-200",
+  "checked-in": "bg-cyan-100 text-cyan-700 border-cyan-200",
+};
 
-  const reload = useCallback(async () => {
-    const [b, p, c, roomOk, roomTypeOk] = await Promise.all([
-      getBookings(),
-      getPacks(),
-      getCollaborators(),
-      roomNumberColumnReady(),
-      roomTypeColumnReady(),
-    ]);
-    setBookings(b);
-    setPacks(p);
-    setCollaborators(c);
-    setRoomReady(roomOk);
-    setRoomTypeReady(roomTypeOk);
-    setLoading(false);
-  }, []);
+const fmtRoomDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString("fr-FR") : "—");
+const nightsOfRoom = (r: Room) =>
+  r.pack?.features.find((f) => /night|nuit|noche/i.test(f)) ?? r.pack?.sub ?? "";
+const roomOrigin = (room: Room): "morocco" | "international" =>
+  room.clients.some((client) => client.origin === "international") ? "international" : "morocco";
+const roomCountries = (room: Room): string =>
+  Array.from(
+    new Set(
+      room.clients
+        .filter((client) => client.origin === "international")
+        .map((client) => client.country || "Étranger"),
+    ),
+  ).join(" / ") || "Étranger";
 
-  useEffect(() => {
-    reload();
-  }, [reload]);
+interface HotelRoomTableProps {
+  list: Room[];
+  resetKey: number;
+  saveRoomNumber: (b: Booking, value: string) => void;
+  saveRoomType: (b: Booking, value: string) => void;
+  handleToggleArtist: (booking: Booking, guestIndex: number, currentIsArtist: boolean) => void;
+  openEditDates: (b: Booking) => void;
+  toggleArrived: (b: Booking) => void;
+}
 
-  // Check-in at the door: confirmed → checked-in (and back if mistaken)
-  const toggleArrived = async (b: Booking) => {
-    setError("");
-    try {
-      await updateBookingStatus(b.id, b.status === "checked-in" ? "confirmed" : "checked-in");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-    await reload();
-  };
-
-  const saveRoomNumber = async (b: Booking, value: string) => {
-    if ((b.roomNumber ?? "") === value.trim()) return;
-    setError("");
-    try {
-      await updateBookingRoomNumber(b.id, value);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setResetKey((k) => k + 1);
-    }
-    await reload();
-  };
-
-  const saveRoomType = async (b: Booking, value: string) => {
-    if ((b.roomType ?? "") === value.trim()) return;
-    setError("");
-    try {
-      await updateBookingRoomType(b.id, value);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setResetKey((k) => k + 1);
-    }
-    await reload();
-  };
-
-  // Date editing state
-  const [editingDatesBooking, setEditingDatesBooking] = useState<Booking | null>(null);
-  const [datesForm, setDatesForm] = useState<{ arrival: string; departure: string }>({
-    arrival: "",
-    departure: "",
-  });
-  const [savingDates, setSavingDates] = useState(false);
-
-  const openEditDates = (b: Booking) => {
-    setEditingDatesBooking(b);
-    setDatesForm({
-      arrival: b.arrivalDate ?? "",
-      departure: b.departureDate ?? "",
-    });
-  };
-
-  const saveDates = async () => {
-    if (!editingDatesBooking) return;
-    setSavingDates(true);
-    setError("");
-    try {
-      await updateBooking(editingDatesBooking.id, {
-        arrivalDate: datesForm.arrival || null,
-        departureDate: datesForm.departure || null,
-      });
-      setEditingDatesBooking(null);
-      await reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingDates(false);
-    }
-  };
-
-  // Rooms only (single + double), confirmed/checked-in by default
-  const rooms = bookings
-    .filter((b) => !isTourismBooking(b) && !isTransferBooking(b))
-    .filter((b) =>
-      includePending
-        ? b.status !== "declined"
-        : b.status === "confirmed" || b.status === "checked-in",
-    )
-    .filter((b) => {
-      if (!search.trim()) return true;
-      const q = search.trim().toLowerCase();
-      const partner = b.collaboratorId
-        ? collaborators.find((c) => c.id === b.collaboratorId)
-        : undefined;
-      const clients = getClients([b], packs, collaborators);
-      return (
-        b.customerName.toLowerCase().includes(q) ||
-        clients.some(
-          (client) =>
-            client.fullName.toLowerCase().includes(q) ||
-            client.country.toLowerCase().includes(q) ||
-            client.email.toLowerCase().includes(q),
-        ) ||
-        b.ticketCode.toLowerCase().includes(q) ||
-        (b.roomNumber ?? "").toLowerCase().includes(q) ||
-        (b.roomType ?? "").toLowerCase().includes(q) ||
-        (partner?.name.toLowerCase().includes(q) ?? false)
-      );
-    })
-    .map((b) => {
-      const pack = packs.find((p) => p.id === b.packId);
-      const category = packRoomCategory(pack || b.packName, b.numPeople);
-      const clients = getClients([b], packs, collaborators);
-      return {
-        booking: b,
-        pack,
-        category,
-        guests: clients.map((client) => client.fullName).filter(Boolean),
-        clients,
-        partner: b.collaboratorId
-          ? collaborators.find((c) => c.id === b.collaboratorId)
-          : undefined,
-      };
-    })
-    .filter((r): r is Room => r.category !== "fullpass" && (r.category as any) !== "excursion")
-    .sort(
-      (a, b) => new Date(a.booking.createdAt).getTime() - new Date(b.booking.createdAt).getTime(),
-    );
-
-  const handleToggleArtist = async (
-    booking: Booking,
-    guestIndex: number,
-    currentIsArtist: boolean,
-  ) => {
-    try {
-      await setClientArtistStatus(booking, guestIndex, !currentIsArtist, packs);
-      await reload();
-    } catch (e: any) {
-      alert(e?.message || "Erreur lors de la mise à jour du statut d'artiste.");
-    }
-  };
-
-  const roomOrigin = (room: Room): "morocco" | "international" =>
-    room.clients.some((client) => client.origin === "international") ? "international" : "morocco";
-  const roomCountries = (room: Room): string =>
-    Array.from(
-      new Set(
-        room.clients
-          .filter((client) => client.origin === "international")
-          .map((client) => client.country || "Étranger"),
-      ),
-    ).join(" / ") || "Étranger";
-
-  const moroccanRooms = rooms.filter((room) => roomOrigin(room) === "morocco");
-  const internationalRooms = rooms.filter((room) => roomOrigin(room) === "international");
-  const moroccanGuests = rooms
-    .flatMap((room) => room.clients)
-    .filter((client) => client.origin === "morocco").length;
-  const internationalGuests = rooms
-    .flatMap((room) => room.clients)
-    .filter((client) => client.origin === "international").length;
-
-  const displayedRooms = rooms.filter((r) => {
-    if (originFilter === "morocco") return roomOrigin(r) === "morocco";
-    if (originFilter === "international") return roomOrigin(r) === "international";
-    return true;
-  });
-
-  // Group by partner (direct bookings last)
-  const groups = new Map<string, { title: string; rooms: Room[] }>();
-  for (const r of displayedRooms) {
-    const key = r.partner?.id ?? "zzz-direct";
-    const title = r.partner
-      ? `${r.partner.name} (${r.partner.code})`
-      : "Sans partenaire — site du festival / saisie manuelle";
-    if (!groups.has(key)) groups.set(key, { title, rooms: [] });
-    groups.get(key)!.rooms.push(r);
-  }
-  const sortedGroups = Array.from(groups.entries()).sort(([a], [b]) =>
-    a === "zzz-direct" ? 1 : b === "zzz-direct" ? -1 : 0,
-  );
-
-  const doubles = displayedRooms.filter((r) => r.category === "double");
-  const singles = displayedRooms.filter((r) => r.category === "single");
-  const totalGuests = displayedRooms.reduce((s, r) => s + bookingPeopleCount(r.booking, packs), 0);
-
-  const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString("fr-FR") : "—");
-  const nightsOf = (r: Room) =>
-    r.pack?.features.find((f) => /night|nuit|noche/i.test(f)) ?? r.pack?.sub ?? "";
-
-  // Real Excel workbook, one row per guest.
-  // Rooming-list export in the festival's own sheet format:
-  // one row per GUEST, rooms numbered per promoter
-  // (Id chambre / Promoteur · Prénom · Nom · dates · nuits · type ·
-  //  Montant · Commission · Paiement · Reste à payer · Commentaire).
-  const downloadRoomingXlsx = (targetOrigin: "all" | "morocco" | "international" = "all") => {
-    const nightsOfRoom = (r: Room): number | "" => {
-      if (r.booking.arrivalDate && r.booking.departureDate) {
-        const n = Math.round(
-          (new Date(r.booking.departureDate).getTime() -
-            new Date(r.booking.arrivalDate).getTime()) /
-          86400000,
-        );
-        if (n > 0) return n;
-      }
-      const feat = r.pack?.features.find((f) => /(\d+)\s*(nights?|nuits?|noches?)/i.test(f));
-      const m = feat?.match(/(\d+)/);
-      return m ? parseInt(m[1], 10) : "";
-    };
-    // Per-guest amount: double rooms are priced per person, singles per room.
-    const guestAmount = (r: Room): number | "" => {
-      const price = parseInt(r.pack?.price ?? "", 10);
-      return Number.isFinite(price) ? price : "";
-    };
-    const guestCommission = (r: Room): number | "" => {
-      const p = r.partner;
-      if (!p) return "";
-      if ((p.commissionType ?? "percent") === "per_person") {
-        const rate = perPersonRate(p, r.category);
-        return rate || "";
-      }
-      if (!p.commission) return "";
-      const amount = guestAmount(r);
-      return amount === "" ? "" : Math.round(amount * (p.commission / 100) * 100) / 100;
-    };
-
-    // Rooms numbered within each promoter group, in the displayed order
-    const spreadsheetRows: Array<Array<string | number>> = [];
-    for (const [, g] of sortedGroups) {
-      const promoter = g.rooms[0]?.partner?.name ?? "Sans partenaire";
-      const ordered = [
-        ...g.rooms.filter((r) => r.category === "double"),
-        ...g.rooms.filter((r) => r.category === "single"),
-      ];
-      ordered.forEach((r, i) => {
-        const roomId = `Chambre ${i + 1} / ${promoter}`;
-        const packType = r.pack
-          ? `${r.pack.name}${r.pack.sub ? ` - ${r.pack.sub}` : ""}`
-          : r.booking.packName;
-        const clients = getClients([r.booking], packs, collaborators);
-        for (const client of clients) {
-          if (targetOrigin !== "all" && client.origin !== targetOrigin) continue;
-          const amount = guestAmount(r);
-          const commission = guestCommission(r);
-          spreadsheetRows.push([
-            roomId,
-            r.booking.roomNumber ?? "",
-            client.firstName,
-            client.lastName.toUpperCase(),
-            formatSpreadsheetOrigin(client.country, client.origin === "morocco"),
-            formatSpreadsheetDate(r.booking.arrivalDate),
-            formatSpreadsheetDate(r.booking.departureDate),
-            nightsOfRoom(r),
-            packType,
-            r.booking.roomType ?? "",
-            amount,
-            commission,
-            "", // Paiement — filled in by the team
-            "", // Reste à payer
-            amount === "" ? "" : amount - (commission === "" ? 0 : commission),
-            `${r.booking.ticketCode}${r.booking.notes ? ` — ${r.booking.notes}` : ""}`,
-          ]);
-        }
-      });
-    }
-
-    const suffix =
-      targetOrigin === "morocco" ? "maroc" : targetOrigin === "international" ? "etranger" : "all";
-    downloadXlsx(
-      `database-hotel-${suffix}-${new Date().toISOString().slice(0, 10)}.xlsx`,
-      [HOTEL_EXPORT_HEADER, ...spreadsheetRows],
-      "Hôtel",
-    );
-  };
-
-  const statusStyles: Record<string, string> = {
-    pending: "bg-amber-100 text-amber-700 border-amber-200",
-    confirmed: "bg-emerald-100 text-emerald-700 border-emerald-200",
-    "checked-in": "bg-cyan-100 text-cyan-700 border-cyan-200",
-  };
-
-  const RoomTable = ({ list, label = "Défilement chambres" }: { list: Room[]; label?: string }) => {
-    const tableRef = useRef<HTMLDivElement>(null);
-    return (
-      <div className="space-y-1.5 mt-2">
-        <TopHorizontalScrollbar targetRef={tableRef} label={label} />
-        <div ref={tableRef} className="overflow-x-auto">
-          <table className="w-full text-xs">
+const HotelRoomTable = memo(function HotelRoomTable({
+  list,
+  resetKey,
+  saveRoomNumber,
+  saveRoomType,
+  handleToggleArtist,
+  openEditDates,
+  toggleArrived,
+}: HotelRoomTableProps) {
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-slate-200/80 text-slate-500 bg-slate-50/70">
             <th className="px-4 py-2.5 text-left font-medium">#</th>
@@ -531,7 +268,7 @@ function AdminHotel() {
                     </span>
                   )}
                 </td>
-                <td className="px-4 py-2.5 text-slate-600">{nightsOf(r)}</td>
+                <td className="px-4 py-2.5 text-slate-600">{nightsOfRoom(r)}</td>
                 <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
                   <button
                     type="button"
@@ -541,7 +278,7 @@ function AdminHotel() {
                   >
                     <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                     <span>
-                      {fmtDate(r.booking.arrivalDate)} → {fmtDate(r.booking.departureDate)}
+                      {fmtRoomDate(r.booking.arrivalDate)} → {fmtRoomDate(r.booking.departureDate)}
                     </span>
                     <Pencil className="h-3 w-3 text-slate-400 hover:text-slate-600 transition-colors" />
                   </button>
@@ -549,7 +286,7 @@ function AdminHotel() {
                 <td className="px-4 py-2.5 whitespace-nowrap">
                   {r.booking.status === "pending" ? (
                     <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${statusStyles.pending}`}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${ROOM_STATUS_STYLES.pending}`}
                     >
                       En attente
                     </span>
@@ -582,9 +319,358 @@ function AdminHotel() {
         </tbody>
       </table>
     </div>
-    </div>
   );
-};
+});
+
+function AdminHotel() {
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [packs, setPacks] = useState<Pack[]>([]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [originFilter, setOriginFilter] = useState<"all" | "morocco" | "international">("all");
+  const [includePending, setIncludePending] = useState(false);
+  const [search, setSearch] = useState("");
+  const [roomReady, setRoomReady] = useState(true);
+  const [roomTypeReady, setRoomTypeReady] = useState(true);
+  const [error, setError] = useState("");
+  // Bumped after a failed save so uncontrolled room inputs re-mount and
+  // show the real stored value instead of the unsaved typed text.
+  const [resetKey, setResetKey] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback(async () => {
+    const [b, p, c, roomOk, roomTypeOk] = await Promise.all([
+      getBookings(),
+      getPacks(),
+      getCollaborators(),
+      roomNumberColumnReady(),
+      roomTypeColumnReady(),
+    ]);
+    setBookings(b);
+    setPacks(p);
+    setCollaborators(c);
+    setRoomReady(roomOk);
+    setRoomTypeReady(roomTypeOk);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
+  }, [reload]);
+
+  // Check-in at the door: confirmed → checked-in (and back if mistaken)
+  const toggleArrived = useCallback(async (b: Booking) => {
+    setError("");
+    try {
+      await updateBookingStatus(b.id, b.status === "checked-in" ? "confirmed" : "checked-in");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    await reload();
+  }, [reload]);
+
+  const saveRoomNumber = useCallback(async (b: Booking, value: string) => {
+    if ((b.roomNumber ?? "") === value.trim()) return;
+    setError("");
+    try {
+      await updateBookingRoomNumber(b.id, value);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setResetKey((k) => k + 1);
+    }
+    await reload();
+  }, [reload]);
+
+  const saveRoomType = useCallback(async (b: Booking, value: string) => {
+    if ((b.roomType ?? "") === value.trim()) return;
+    setError("");
+    try {
+      await updateBookingRoomType(b.id, value);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setResetKey((k) => k + 1);
+    }
+    await reload();
+  }, [reload]);
+
+  // Date editing state
+  const [editingDatesBooking, setEditingDatesBooking] = useState<Booking | null>(null);
+  const [datesForm, setDatesForm] = useState<{ arrival: string; departure: string }>({
+    arrival: "",
+    departure: "",
+  });
+  const [savingDates, setSavingDates] = useState(false);
+
+  const openEditDates = useCallback((b: Booking) => {
+    setEditingDatesBooking(b);
+    setDatesForm({
+      arrival: b.arrivalDate ?? "",
+      departure: b.departureDate ?? "",
+    });
+  }, []);
+
+  const saveDates = async () => {
+    if (!editingDatesBooking) return;
+    setSavingDates(true);
+    setError("");
+    try {
+      await updateBooking(editingDatesBooking.id, {
+        arrivalDate: datesForm.arrival || null,
+        departureDate: datesForm.departure || null,
+      });
+      setEditingDatesBooking(null);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingDates(false);
+    }
+  };
+
+  const deferredSearch = useDeferredValue(search);
+
+  const packById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
+  const collabById = useMemo(
+    () => new Map(collaborators.map((c) => [c.id, c])),
+    [collaborators],
+  );
+  const clientsByBookingId = useMemo(() => {
+    const festivalBookings = bookings.filter((b) => !isTourismBooking(b) && !isTransferBooking(b));
+    const clients = getClients(festivalBookings, packs, collaborators);
+    const map = new Map<string, ClientGuest[]>();
+    for (const c of clients) {
+      let arr = map.get(c.bookingId);
+      if (!arr) {
+        arr = [];
+        map.set(c.bookingId, arr);
+      }
+      arr.push(c);
+    }
+    return map;
+  }, [bookings, packs, collaborators]);
+
+  // Rooms only (single + double), confirmed/checked-in by default
+  const rooms = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return bookings
+      .filter((b) => !isTourismBooking(b) && !isTransferBooking(b))
+      .filter((b) =>
+        includePending
+          ? b.status !== "declined"
+          : b.status === "confirmed" || b.status === "checked-in",
+      )
+      .filter((b) => {
+        if (!q) return true;
+        const partner = b.collaboratorId ? collabById.get(b.collaboratorId) : undefined;
+        const clients = clientsByBookingId.get(b.id) ?? [];
+        return (
+          b.customerName.toLowerCase().includes(q) ||
+          clients.some(
+            (client) =>
+              client.fullName.toLowerCase().includes(q) ||
+              client.country.toLowerCase().includes(q) ||
+              client.email.toLowerCase().includes(q),
+          ) ||
+          b.ticketCode.toLowerCase().includes(q) ||
+          (b.roomNumber ?? "").toLowerCase().includes(q) ||
+          (b.roomType ?? "").toLowerCase().includes(q) ||
+          (partner?.name.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .map((b) => {
+        const pack = packById.get(b.packId);
+        const category = packRoomCategory(pack || b.packName, b.numPeople);
+        const clients = clientsByBookingId.get(b.id) ?? [];
+        return {
+          booking: b,
+          pack,
+          category,
+          guests: clients.map((client) => client.fullName).filter(Boolean),
+          clients,
+          partner: b.collaboratorId ? collabById.get(b.collaboratorId) : undefined,
+        };
+      })
+      .filter((r): r is Room => r.category !== "fullpass" && (r.category as any) !== "excursion")
+      .sort((a, b) => Date.parse(a.booking.createdAt) - Date.parse(b.booking.createdAt));
+  }, [bookings, includePending, deferredSearch, collabById, clientsByBookingId, packById]);
+
+  const handleToggleArtist = useCallback(
+    async (booking: Booking, guestIndex: number, currentIsArtist: boolean) => {
+      try {
+        await setClientArtistStatus(booking, guestIndex, !currentIsArtist, packs);
+        await reload();
+      } catch (e: any) {
+        alert(e?.message || "Erreur lors de la mise à jour du statut d'artiste.");
+      }
+    },
+    [packs, reload],
+  );
+
+  const {
+    moroccanRooms,
+    internationalRooms,
+    moroccanGuests,
+    internationalGuests,
+    checkedInCount,
+    assignedRoomTypeCount,
+    roomTypeCounts,
+    sortedGroups,
+    doubles,
+    singles,
+    totalGuests,
+  } = useMemo(() => {
+    const mRooms: Room[] = [];
+    const iRooms: Room[] = [];
+    let mGuests = 0;
+    let iGuests = 0;
+    let checkedIn = 0;
+    let assignedTypes = 0;
+    const typeCounts = new Map<string, number>();
+
+    for (const room of rooms) {
+      if (roomOrigin(room) === "morocco") mRooms.push(room);
+      else iRooms.push(room);
+      for (const client of room.clients) {
+        if (client.origin === "morocco") mGuests++;
+        else iGuests++;
+      }
+      if (room.booking.status === "checked-in") checkedIn++;
+      if (room.booking.roomType) {
+        assignedTypes++;
+        typeCounts.set(room.booking.roomType, (typeCounts.get(room.booking.roomType) ?? 0) + 1);
+      }
+    }
+
+    const displayed =
+      originFilter === "morocco"
+        ? mRooms
+        : originFilter === "international"
+          ? iRooms
+          : rooms;
+
+    // Group by partner (direct bookings last)
+    const groups = new Map<string, { title: string; rooms: Room[] }>();
+    for (const r of displayed) {
+      const key = r.partner?.id ?? "zzz-direct";
+      const title = r.partner
+        ? `${r.partner.name} (${r.partner.code})`
+        : "Sans partenaire — site du festival / saisie manuelle";
+      let g = groups.get(key);
+      if (!g) {
+        g = { title, rooms: [] };
+        groups.set(key, g);
+      }
+      g.rooms.push(r);
+    }
+    const sorted = Array.from(groups.entries()).sort(([a], [b]) =>
+      a === "zzz-direct" ? 1 : b === "zzz-direct" ? -1 : 0,
+    );
+
+    const dbl = displayed.filter((r) => r.category === "double");
+    const sgl = displayed.filter((r) => r.category === "single");
+    const guestsTotal = displayed.reduce((s, r) => s + bookingPeopleCount(r.booking, packs), 0);
+
+    return {
+      moroccanRooms: mRooms,
+      internationalRooms: iRooms,
+      moroccanGuests: mGuests,
+      internationalGuests: iGuests,
+      checkedInCount: checkedIn,
+      assignedRoomTypeCount: assignedTypes,
+      roomTypeCounts: typeCounts,
+      sortedGroups: sorted,
+      doubles: dbl,
+      singles: sgl,
+      totalGuests: guestsTotal,
+    };
+  }, [rooms, originFilter, packs]);
+
+  // Real Excel workbook, one row per guest.
+  // Rooming-list export in the festival's own sheet format:
+  // one row per GUEST, rooms numbered per promoter
+  // (Id chambre / Promoteur · Prénom · Nom · dates · nuits · type ·
+  //  Montant · Commission · Paiement · Reste à payer · Commentaire).
+  const downloadRoomingXlsx = (targetOrigin: "all" | "morocco" | "international" = "all") => {
+    const nightsOfRoom = (r: Room): number | "" => {
+      if (r.booking.arrivalDate && r.booking.departureDate) {
+        const n = Math.round(
+          (new Date(r.booking.departureDate).getTime() -
+            new Date(r.booking.arrivalDate).getTime()) /
+          86400000,
+        );
+        if (n > 0) return n;
+      }
+      const feat = r.pack?.features.find((f) => /(\d+)\s*(nights?|nuits?|noches?)/i.test(f));
+      const m = feat?.match(/(\d+)/);
+      return m ? parseInt(m[1], 10) : "";
+    };
+    // Per-guest amount: double rooms are priced per person, singles per room.
+    const guestAmount = (r: Room): number | "" => {
+      const price = parseInt(r.pack?.price ?? "", 10);
+      return Number.isFinite(price) ? price : "";
+    };
+    const guestCommission = (r: Room): number | "" => {
+      const p = r.partner;
+      if (!p) return "";
+      if ((p.commissionType ?? "percent") === "per_person") {
+        const rate = perPersonRate(p, r.category);
+        return rate || "";
+      }
+      if (!p.commission) return "";
+      const amount = guestAmount(r);
+      return amount === "" ? "" : Math.round(amount * (p.commission / 100) * 100) / 100;
+    };
+
+    // Rooms numbered within each promoter group, in the displayed order
+    const spreadsheetRows: Array<Array<string | number>> = [];
+    for (const [, g] of sortedGroups) {
+      const promoter = g.rooms[0]?.partner?.name ?? "Sans partenaire";
+      const ordered = [
+        ...g.rooms.filter((r) => r.category === "double"),
+        ...g.rooms.filter((r) => r.category === "single"),
+      ];
+      ordered.forEach((r, i) => {
+        const roomId = `Chambre ${i + 1} / ${promoter}`;
+        const packType = r.pack
+          ? `${r.pack.name}${r.pack.sub ? ` - ${r.pack.sub}` : ""}`
+          : r.booking.packName;
+        const clients = r.clients;
+        for (const client of clients) {
+          if (targetOrigin !== "all" && client.origin !== targetOrigin) continue;
+          const amount = guestAmount(r);
+          const commission = guestCommission(r);
+          spreadsheetRows.push([
+            roomId,
+            r.booking.roomNumber ?? "",
+            client.firstName,
+            client.lastName.toUpperCase(),
+            formatSpreadsheetOrigin(client.country, client.origin === "morocco"),
+            formatSpreadsheetDate(r.booking.arrivalDate),
+            formatSpreadsheetDate(r.booking.departureDate),
+            nightsOfRoom(r),
+            packType,
+            r.booking.roomType ?? "",
+            amount,
+            commission,
+            "", // Paiement — filled in by the team
+            "", // Reste à payer
+            amount === "" ? "" : amount - (commission === "" ? 0 : commission),
+            `${r.booking.ticketCode}${r.booking.notes ? ` — ${r.booking.notes}` : ""}`,
+          ]);
+        }
+      });
+    }
+
+    const suffix =
+      targetOrigin === "morocco" ? "maroc" : targetOrigin === "international" ? "etranger" : "all";
+    downloadXlsx(
+      `database-hotel-${suffix}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      [HOTEL_EXPORT_HEADER, ...spreadsheetRows],
+      "Hôtel",
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -705,7 +791,7 @@ function AdminHotel() {
             <UserCheck className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-1.5 text-2xl font-semibold tracking-tight text-emerald-700 tabular-nums">
-            {rooms.filter((r) => r.booking.status === "checked-in").length}
+            {checkedInCount}
             <span className="text-xs text-slate-400 font-normal"> / {rooms.length}</span>
           </p>
         </div>
@@ -718,12 +804,12 @@ function AdminHotel() {
             <Hotel className="h-4 w-4 text-slate-500" /> Attribution et inventaire des types de chambres
           </h4>
           <span className="text-xs text-slate-500">
-            {rooms.filter((r) => r.booking.roomType).length} sur {rooms.length} chambres attribuées
+            {assignedRoomTypeCount} sur {rooms.length} chambres attribuées
           </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 text-xs">
           {ROOM_TYPES.map((rt) => {
-            const count = rooms.filter((r) => r.booking.roomType === rt.label).length;
+            const count = roomTypeCounts.get(rt.label) ?? 0;
             const isOver = rt.capacity !== undefined && count > rt.capacity;
             return (
               <div
@@ -848,7 +934,15 @@ function AdminHotel() {
                   <p className="text-xs font-semibold tracking-widest uppercase text-blue-600 flex items-center gap-1.5">
                     <BedDouble className="h-3.5 w-3.5" /> Chambres doubles ({gDoubles.length})
                   </p>
-                  <RoomTable list={gDoubles} />
+                  <HotelRoomTable
+                    list={gDoubles}
+                    resetKey={resetKey}
+                    saveRoomNumber={saveRoomNumber}
+                    saveRoomType={saveRoomType}
+                    handleToggleArtist={handleToggleArtist}
+                    openEditDates={openEditDates}
+                    toggleArrived={toggleArrived}
+                  />
                 </div>
               )}
               {gSingles.length > 0 && (
@@ -856,7 +950,15 @@ function AdminHotel() {
                   <p className="text-xs font-semibold tracking-widest uppercase text-violet-600 flex items-center gap-1.5">
                     <Bed className="h-3.5 w-3.5" /> Chambres individuelles ({gSingles.length})
                   </p>
-                  <RoomTable list={gSingles} />
+                  <HotelRoomTable
+                    list={gSingles}
+                    resetKey={resetKey}
+                    saveRoomNumber={saveRoomNumber}
+                    saveRoomType={saveRoomType}
+                    handleToggleArtist={handleToggleArtist}
+                    openEditDates={openEditDates}
+                    toggleArrived={toggleArrived}
+                  />
                 </div>
               )}
               {gDoubles.length > 0 && gSingles.length === 0 && <div className="pb-4" />}
@@ -867,7 +969,7 @@ function AdminHotel() {
 
       {/* Quick Edit Dates Modal */}
       {editingDatesBooking && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in duration-150">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <h3 className="font-display text-base font-bold text-gray-900 flex items-center gap-2">

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue } from "react";
 import {
   Mic2,
   Building2,
@@ -17,6 +17,7 @@ import {
   getBookings,
   getPacks,
   getCollaborators,
+  onAdminRefresh,
   guestBracelets,
   setGuestBracelet,
   guestBraceletsGiven,
@@ -115,49 +116,61 @@ function AdminBracelets() {
 
   useEffect(() => {
     reload();
+    return onAdminRefresh(() => {
+      reload();
+    });
   }, [reload]);
+
+  const deferredSearch = useDeferredValue(search);
+  const packById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
+  const collabById = useMemo(
+    () => new Map(collaborators.map((c) => [c.id, c])),
+    [collaborators],
+  );
 
   // One row per GUEST — a double room's two guests can wear different
   // bracelets (e.g. an artist sharing a room with a regular guest).
-  const rows: GuestRow[] = bookings
-    .filter((b) =>
-      includePending
-        ? b.status !== "declined"
-        : b.status === "confirmed" || b.status === "checked-in",
-    )
-    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-    .flatMap((b) => {
-      const brs = guestBracelets(b, packs);
-      const given = guestBraceletsGiven(b);
-      const names = b.customerName
-        .split(/\s*&\s*/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      return brs.map((bracelet, i) => ({
-        booking: b,
-        guestIndex: i,
-        guestName: names[i] ?? `Participant ${i + 1}`,
-        bracelet,
-        given: given[i] ?? false,
-        pack: packs.find((p) => p.id === b.packId),
-        partner: b.collaboratorId
-          ? collaborators.find((c) => c.id === b.collaboratorId)
-          : undefined,
-      }));
-    })
-    .filter((r) => {
-      if (onlyPrivate && !r.pack?.isPrivate) return false;
-      if (!search.trim()) return true;
-      const q = search.trim().toLowerCase();
-      if ((q === "privé" || q === "prive" || q === "private") && r.pack?.isPrivate) return true;
-      return (
-        r.guestName.toLowerCase().includes(q) ||
-        r.booking.customerName.toLowerCase().includes(q) ||
-        r.booking.ticketCode.toLowerCase().includes(q) ||
-        (r.pack?.isPrivate && "privé private".includes(q)) ||
-        (r.partner?.name.toLowerCase().includes(q) ?? false)
-      );
-    });
+  const rows: GuestRow[] = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return bookings
+      .filter((b) =>
+        includePending
+          ? b.status !== "declined"
+          : b.status === "confirmed" || b.status === "checked-in",
+      )
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .flatMap((b) => {
+        const brs = guestBracelets(b, packs);
+        const given = guestBraceletsGiven(b);
+        const names = b.customerName
+          .split(/\s*&\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const pack = packById.get(b.packId);
+        const partner = b.collaboratorId ? collabById.get(b.collaboratorId) : undefined;
+        return brs.map((bracelet, i) => ({
+          booking: b,
+          guestIndex: i,
+          guestName: names[i] ?? `Participant ${i + 1}`,
+          bracelet,
+          given: given[i] ?? false,
+          pack,
+          partner,
+        }));
+      })
+      .filter((r) => {
+        if (onlyPrivate && !r.pack?.isPrivate) return false;
+        if (!q) return true;
+        if ((q === "privé" || q === "prive" || q === "private") && r.pack?.isPrivate) return true;
+        return (
+          r.guestName.toLowerCase().includes(q) ||
+          r.booking.customerName.toLowerCase().includes(q) ||
+          r.booking.ticketCode.toLowerCase().includes(q) ||
+          (r.pack?.isPrivate && "privé private".includes(q)) ||
+          (r.partner?.name.toLowerCase().includes(q) ?? false)
+        );
+      });
+  }, [bookings, packs, packById, collabById, includePending, onlyPrivate, deferredSearch]);
 
   const changeBracelet = async (row: GuestRow, value: BraceletCategory) => {
     setError("");
