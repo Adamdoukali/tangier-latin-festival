@@ -150,9 +150,8 @@ const BookingTableRow = memo(function BookingTableRow({
     pack?.sub,
     priceInfo,
     b.arrivalDate
-      ? `${fmtBookingDate(b.arrivalDate)} → ${
-          b.departureDate ? fmtBookingDate(b.departureDate) : "?"
-        }`
+      ? `${fmtBookingDate(b.arrivalDate)} → ${b.departureDate ? fmtBookingDate(b.departureDate) : "?"
+      }`
       : null,
   ]
     .filter(Boolean)
@@ -307,7 +306,7 @@ function AdminBookings() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<BookingStatus | "all">("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(50);
+  const [pageSize, setPageSize] = useState<number>(25);
   const [showForm, setShowForm] = useState(false);
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
@@ -600,7 +599,11 @@ function AdminBookings() {
       } catch (e) {
         setStatusError(e instanceof Error ? e.message : String(e));
       }
-      await reload();
+      if (updated) {
+        setBookings((prev) => prev.map((b) => (b.id === id ? updated! : b)));
+      } else {
+        await reload();
+      }
 
       // Confirming a booking = the guest gets their ticket. Automatically:
       // 1) email them the ticket link (QR page) and 2) open the QR modal
@@ -690,7 +693,7 @@ Tangier Latin Festival`;
   const handleDelete = async (id: string) => {
     await deleteBooking(id);
     setDeleteConfirm(null);
-    await reload();
+    setBookings((prev) => prev.filter((b) => b.id !== id));
   };
 
   const downloadQr = () => {
@@ -882,11 +885,10 @@ Tangier Latin Festival`;
                       key={size}
                       type="button"
                       onClick={() => setPageSize(size)}
-                      className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${
-                        pageSize === size
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
-                      }`}
+                      className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${pageSize === size
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                        }`}
                     >
                       {size === 0 ? "Tout" : size}
                     </button>
