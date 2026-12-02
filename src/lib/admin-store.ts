@@ -981,7 +981,7 @@ export async function reorderPacks(orderedIds: string[]): Promise<boolean> {
 }
 
 export async function getActivePacks(): Promise<Pack[]> {
-  return (await getPacks()).filter((p) => p.active && (!p.isPrivate || isModifierPack(p)));
+  return (await getPacks()).filter((p) => p.active && !p.isPrivate && !isModifierPack(p));
 }
 
 export async function getPackById(id: string): Promise<Pack | undefined> {
@@ -3195,8 +3195,8 @@ export const ROOM_TYPES: RoomTypeOption[] = [
   { id: "Vue normal", label: "Vue normal", capacity: 60 },
   { id: "Twin normal", label: "Twin normal", capacity: 50 },
   { id: "Twin vue sur mer", label: "Twin vue sur mer", capacity: 30 },
-  { id: "Triple", label: "Triple", capacity: 10 },
-  { id: "Duplexe junior", label: "Duplexe junior", capacity: 18 },
+  { id: "Triple", label: "Triple", capacity: 14 },
+  { id: "Duplexe junior", label: "Duplexe junior", capacity: 19 },
   { id: "Duplexe senior", label: "Duplexe senior", capacity: 2 },
 ];
 
@@ -4918,4 +4918,107 @@ export function paymentStatusFor(due: number, received: number): PaymentStatus {
 
 export function formatMad(value: number): string {
   return `${Math.round(value).toLocaleString("fr-FR")} MAD`;
+}
+
+export interface ModifierPackSnapshot {
+  v: 1;
+  n: string;
+  s: string;
+  p: string;
+  c: string;
+  g: number;
+  f: string[];
+  pe?: number | null;
+  pm?: number | null;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(b64: string): Uint8Array {
+  const normalized = b64.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/** Encode a Modifier Pack's quoted details into a URL-safe token so earlier
+ *  client links keep their original offer even after admin updates the pack. */
+export function encodeModifierPackSnapshot(
+  pack: Pick<Pack, "name" | "sub" | "price" | "currency" | "numGuests" | "features">,
+): string {
+  const snapshot: ModifierPackSnapshot = {
+    v: 1,
+    n: pack.name,
+    s: pack.sub,
+    p: pack.price,
+    c: pack.currency || "€",
+    g: pack.numGuests || 1,
+    f: Array.isArray(pack.features) ? pack.features : [],
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+  return bytesToBase64Url(bytes);
+}
+
+/** Decode a URL offer token back into a Modifier Pack snapshot, or null. */
+export function decodeModifierPackSnapshot(token: string | null | undefined): ModifierPackSnapshot | null {
+  if (!token) return null;
+  try {
+    const bytes = base64UrlToBytes(token.trim());
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<ModifierPackSnapshot>;
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      typeof parsed.n !== "string" ||
+      typeof parsed.p !== "string"
+    ) {
+      return null;
+    }
+    return {
+      v: 1,
+      n: parsed.n,
+      s: typeof parsed.s === "string" ? parsed.s : "",
+      p: parsed.p,
+      c: typeof parsed.c === "string" && parsed.c ? parsed.c : "€",
+      g: typeof parsed.g === "number" && parsed.g >= 1 ? parsed.g : 1,
+      f: Array.isArray(parsed.f) ? parsed.f.filter((x): x is string => typeof x === "string") : [],
+      pe: parsed.pe ?? null,
+      pm: parsed.pm ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Overlay a snapshot onto the base Modifier Pack without altering pack ID. */
+export function applyModifierPackSnapshot(pack: Pack, snapshot: ModifierPackSnapshot): Pack {
+  return {
+    ...pack,
+    name: snapshot.n,
+    sub: snapshot.s,
+    price: snapshot.p,
+    currency: snapshot.c || pack.currency || "€",
+    numGuests: snapshot.g || pack.numGuests || 1,
+    features: snapshot.f,
+    partnerPriceEur: snapshot.pe ?? null,
+    partnerPriceMad: snapshot.pm ?? null,
+  };
+}
+
+/** Build the unique private booking URL for a Modifier Pack quote. */
+export function buildModifierPackUrl(
+  pack: Pick<Pack, "id" | "name" | "sub" | "price" | "currency" | "numGuests" | "features">,
+  origin = "",
+): string {
+  const offer = encodeModifierPackSnapshot(pack);
+  return `${origin}/book?packId=${encodeURIComponent(pack.id)}&offer=${offer}`;
 }

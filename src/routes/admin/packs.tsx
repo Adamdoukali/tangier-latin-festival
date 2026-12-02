@@ -31,6 +31,7 @@ import {
   seedPacksToDb,
   reorderPacks,
   isModifierPack,
+  buildModifierPackUrl,
   type Pack,
 } from "@/lib/admin-store";
 import { supabase } from "@/lib/supabase";
@@ -217,6 +218,12 @@ function AdminPacks() {
   };
 
   const openNewModifierPack = () => {
+    const existing =
+      packs.find((p) => isModifierPack(p) && p.active) ?? packs.find((p) => isModifierPack(p));
+    if (existing) {
+      openEdit(existing);
+      return;
+    }
     setEditingId(null);
     setForm({
       name: "Modifier Pack",
@@ -232,30 +239,9 @@ function AdminPacks() {
       popular: false,
       active: true,
       numGuests: 1,
-      isPrivate: false,
+      isPrivate: true,
       partnerPriceEur: "",
       partnerPriceMad: "",
-    });
-    setShowForm(true);
-  };
-
-  const duplicateAsNewModifierPack = (pack: Pack) => {
-    setEditingId(null);
-    setForm({
-      name: pack.name,
-      sub: pack.sub,
-      category: "Modifier Pack",
-      price: pack.price,
-      currency: pack.currency || "€",
-      features: pack.features.length ? [...pack.features] : [""],
-      popular: pack.popular,
-      active: true,
-      numGuests:
-        pack.numGuests ??
-        (/double|doble|couple/i.test(`${pack.name} ${pack.sub} ${pack.category}`) ? 2 : 1),
-      isPrivate: !!pack.isPrivate,
-      partnerPriceEur: pack.partnerPriceEur != null ? String(pack.partnerPriceEur) : "",
-      partnerPriceMad: pack.partnerPriceMad != null ? String(pack.partnerPriceMad) : "",
     });
     setShowForm(true);
   };
@@ -274,14 +260,14 @@ function AdminPacks() {
       numGuests:
         pack.numGuests ??
         (/double|doble|couple/i.test(`${pack.name} ${pack.sub} ${pack.category}`) ? 2 : 1),
-      isPrivate: !!pack.isPrivate,
+      isPrivate: isModifierPack(pack) ? true : !!pack.isPrivate,
       partnerPriceEur: pack.partnerPriceEur != null ? String(pack.partnerPriceEur) : "",
       partnerPriceMad: pack.partnerPriceMad != null ? String(pack.partnerPriceMad) : "",
     });
     setShowForm(true);
   };
 
-  const handleSave = async (updateInPlace: boolean = true) => {
+  const handleSave = async () => {
     const cleanFeatures = form.features.filter((f) => f.trim() !== "");
     if (!form.name.trim() || !form.price.trim() || cleanFeatures.length === 0) return;
 
@@ -297,18 +283,47 @@ function AdminPacks() {
       const n = Number(raw.replace(/\s/g, "").replace(",", "."));
       return raw.trim() === "" || !Number.isFinite(n) || n < 0 ? null : n;
     };
+    const resolvedCategory = form.category.trim() || defaultCat;
+    const isTargetModifier = isModifierPack({
+      name: form.name,
+      category: resolvedCategory,
+    });
     const clean = {
       ...form,
-      category: form.category.trim() || defaultCat,
+      category: isTargetModifier ? "Modifier Pack" : resolvedCategory,
+      isPrivate: isTargetModifier ? true : form.isPrivate,
       features: cleanFeatures,
       partnerPriceEur: toPrice(form.partnerPriceEur),
       partnerPriceMad: toPrice(form.partnerPriceMad),
     };
-    if (updateInPlace && editingId) {
-      await updatePack(editingId, clean);
+
+    const existingModifier =
+      packs.find((p) => isModifierPack(p) && p.active) ?? packs.find((p) => isModifierPack(p));
+    const targetId = editingId ?? (isTargetModifier && existingModifier ? existingModifier.id : null);
+
+    let savedId = targetId;
+    if (targetId) {
+      await updatePack(targetId, clean);
     } else {
-      await addPack(clean);
+      const created = await addPack(clean);
+      savedId = created.id;
     }
+
+    if (isTargetModifier && savedId) {
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const newLink = buildModifierPackUrl({ ...clean, id: savedId }, origin);
+      setLatestModifierLink(newLink);
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        navigator.clipboard
+          .writeText(newLink)
+          .then(() => {
+            setCopiedPackId(savedId);
+            setTimeout(() => setCopiedPackId(null), 2500);
+          })
+          .catch(() => {});
+      }
+    }
+
     setShowForm(false);
     setEditingId(null);
     reload();
@@ -349,15 +364,25 @@ function AdminPacks() {
   };
 
   const [copiedPackId, setCopiedPackId] = useState<string | null>(null);
+  const [latestModifierLink, setLatestModifierLink] = useState<string | null>(null);
 
-  const copyPackLink = (packId: string) => {
+  const packDirectUrl = (pack: Pack) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const link = `${origin}/book?packId=${packId}`;
+    return isModifierPack(pack)
+      ? buildModifierPackUrl(pack, origin)
+      : `${origin}/book?packId=${pack.id}`;
+  };
+
+  const copyPackLink = (pack: Pack) => {
+    const link = packDirectUrl(pack);
     navigator.clipboard.writeText(link).then(() => {
-      setCopiedPackId(packId);
+      setCopiedPackId(pack.id);
       setTimeout(() => setCopiedPackId(null), 2000);
     });
   };
+
+  const modifierPacks = packs.filter((p) => isModifierPack(p));
+  const primaryModifierPack = modifierPacks.find((p) => p.active) ?? modifierPacks[0] ?? null;
 
   const editingPack = editingId ? packs.find((p) => p.id === editingId) : null;
   const isEditingModifier =
@@ -379,11 +404,18 @@ function AdminPacks() {
         </div>
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
-            onClick={openNewModifierPack}
+            onClick={() =>
+              primaryModifierPack ? openEdit(primaryModifierPack) : openNewModifierPack()
+            }
             className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs"
-            title="Créer un forfait modifiable avec lien direct dédié à partager"
+            title={
+              primaryModifierPack
+                ? "Modifier l'unique Pack Modifiable et générer un nouveau lien privé"
+                : "Créer l'unique Pack Modifiable (lien privé admin)"
+            }
           >
-            <Sparkles className="h-4 w-4" /> + Créer un Modifier Pack
+            <Sparkles className="h-4 w-4" />{" "}
+            {primaryModifierPack ? "Modifier Pack" : "+ Créer Modifier Pack"}
           </button>
           <button
             onClick={openNew}
@@ -419,6 +451,46 @@ function AdminPacks() {
       {orderError && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700">
           {orderError}
+        </div>
+      )}
+
+      {modifierPacks.length > 1 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
+          <Sparkles className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <p>
+            Vous avez actuellement <strong>{modifierPacks.length} packs modifiables</strong> créés précédemment. Désormais, modifier un seul pack génère automatiquement un nouveau lien client privé sans dupliquer de forfait — vous pouvez supprimer les anciens doublons inutilisés ci-dessous avec l’icône corbeille.
+          </p>
+        </div>
+      )}
+
+      {latestModifierLink && (
+        <div className="rounded-xl border border-blue-300 bg-blue-50 px-4 py-3 text-xs text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="font-semibold flex items-center gap-1.5 text-blue-900">
+              <Sparkles className="h-4 w-4 text-blue-600 shrink-0" />
+              Nouveau lien privé généré et copié (les anciens liens restent inchangés) :
+            </p>
+            <code className="block font-mono text-[11px] bg-white px-2.5 py-1 rounded border border-blue-200 truncate select-all">
+              {latestModifierLink}
+            </code>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigator.clipboard.writeText(latestModifierLink)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5" /> Copier le nouveau lien
+            </button>
+            <button
+              type="button"
+              onClick={() => setLatestModifierLink(null)}
+              className="p-1 text-blue-600 hover:text-blue-900 cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -589,18 +661,18 @@ function AdminPacks() {
                   <div className="mt-3 p-2.5 bg-blue-100/70 rounded-lg border border-blue-300 text-xs text-blue-950 flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-[11px] uppercase tracking-wide text-blue-800 flex items-center gap-1">
-                        <LinkIcon className="h-3 w-3" /> Lien direct du pack :
+                        <LinkIcon className="h-3 w-3" /> Lien privé admin uniquement :
                       </span>
                       <button
                         type="button"
-                        onClick={() => copyPackLink(pack.id)}
+                        onClick={() => copyPackLink(pack)}
                         className="text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer text-xs shrink-0"
                       >
                         {copiedPackId === pack.id ? "✓ Copié !" : "Copier"}
                       </button>
                     </div>
                     <code className="text-[10px] font-mono bg-white px-2 py-1 rounded border border-blue-200 truncate select-all">
-                      {typeof window !== "undefined" ? window.location.origin : ""}/book?packId={pack.id}
+                      {packDirectUrl(pack)}
                     </code>
                   </div>
                 )}
@@ -617,33 +689,23 @@ function AdminPacks() {
 
                 {/* Actions */}
                 <div className="mt-5 pt-4 border-t border-gray-200 flex items-center gap-2 flex-wrap">
-                  {isModifier ? (
-                    <>
-                      <button
-                        onClick={() => duplicateAsNewModifierPack(pack)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-100/90 hover:bg-blue-200 border border-blue-300 transition cursor-pointer"
-                        title="Créer un nouveau lien personnalisé sans altérer ce lien actuel"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-blue-600" /> Nouveau lien client
-                      </button>
-                      <button
-                        onClick={() => openEdit(pack)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition cursor-pointer"
-                        title="Modifier ce lien existant"
-                      >
-                        <Pencil className="h-3.5 w-3.5" /> Modifier ce lien
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() => openEdit(pack)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" /> Modifier
-                    </button>
-                  )}
                   <button
-                    onClick={() => copyPackLink(pack.id)}
+                    onClick={() => openEdit(pack)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                      isModifier
+                        ? "text-blue-900 bg-blue-100/90 hover:bg-blue-200 border border-blue-300 font-semibold"
+                        : "text-gray-700 bg-gray-100 hover:bg-gray-200"
+                    }`}
+                    title={
+                      isModifier
+                        ? "Modifier ce pack pour générer un nouveau lien privé (les anciens liens restent inchangés)"
+                        : undefined
+                    }
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Modifier
+                  </button>
+                  <button
+                    onClick={() => copyPackLink(pack)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border ${
                       copiedPackId === pack.id
                         ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
@@ -853,7 +915,7 @@ function AdminPacks() {
                 <datalist id="pack-category-options">
                   {Array.from(
                     new Set([
-                      "Modifier Pack",
+                      ...(primaryModifierPack && !isEditingModifier ? [] : ["Modifier Pack"]),
                       "Chambre double",
                       "Chambre individuelle",
                       "Forfait spécial",
@@ -866,8 +928,8 @@ function AdminPacks() {
                   ))}
                 </datalist>
                 <p className="mt-1.5 text-[11px] text-gray-500">
-                  Saisissez un nom pour créer une catégorie (ex. « Modifier Pack »). Elle deviendra une section distincte
-                  ici et sur le site, pour les forfaits visibles uniquement.
+                  Saisissez un nom pour créer une catégorie (ex. « VIP »). Elle deviendra une section distincte
+                  ici et sur le site, pour les forfaits publics.
                 </p>
               </div>
 
@@ -876,9 +938,9 @@ function AdminPacks() {
                 <div className="rounded-xl border border-blue-300 bg-blue-50/70 p-3.5 text-xs text-blue-900 flex items-start gap-2.5">
                   <Sparkles className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-bold text-blue-950">Pack Modifiable (Modifier Pack)</p>
+                    <p className="font-bold text-blue-950">Unique Pack Modifiable (privé admin)</p>
                     <p className="mt-0.5 text-blue-800 leading-relaxed">
-                      Ce forfait est spécialement conçu pour être personnalisé à tout moment. Vous pouvez donner son lien direct au client, puis modifier son prix, son nom, ses participants ou ses options pour la réservation suivante.
+                      Ce pack unique est strictement privé (masqué du site et des liens collaborateurs). Enregistrer génère un nouveau lien direct à envoyer au client, tout en gardant intacts les liens déjà envoyés précédemment.
                     </p>
                   </div>
                 </div>
@@ -1075,16 +1137,21 @@ function AdminPacks() {
                   <label className="flex items-center gap-2 cursor-pointer font-semibold text-violet-900 text-sm">
                     <input
                       type="checkbox"
-                      checked={form.isPrivate}
+                      checked={isEditingModifier ? true : form.isPrivate}
+                      disabled={isEditingModifier}
                       onChange={(e) => setForm({ ...form, isPrivate: e.target.checked })}
-                      className="accent-violet-600 h-4 w-4"
+                      className="accent-violet-600 h-4 w-4 disabled:opacity-70"
                     />
                     <Lock className="h-4 w-4 text-violet-600 shrink-0" />
-                    <span>Forfait privé / accessible par lien</span>
+                    <span>
+                      {isEditingModifier
+                        ? "Forfait privé obligatoire (lien admin uniquement)"
+                        : "Forfait privé / accessible par lien"}
+                    </span>
                   </label>
                   <p className="text-[11px] text-violet-700 leading-relaxed pl-6">
-                    Les forfaits privés n’apparaissent pas dans la liste publique du festival. Vous
-                    pouvez copier leur lien direct et l’envoyer à certains clients ou groupes.
+                    Les forfaits privés n’apparaissent pas sur le site public ni dans les liens des
+                    collaborateurs. Vous seul pouvez envoyer leur lien direct depuis l’admin.
                   </p>
                 </div>
               </div>
@@ -1092,18 +1159,6 @@ function AdminPacks() {
 
             {/* Save */}
             <div className="mt-6 flex flex-col gap-3">
-              {editingId && isEditingModifier && (
-                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
-                  <Sparkles className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-blue-950">Personnalisation pour un client</p>
-                    <p className="text-blue-800 mt-0.5">
-                      Pour créer une nouvelle offre pour un client <strong>sans modifier le lien déjà envoyé au client précédent</strong>, choisissez <em>« Enregistrer comme NOUVEAU lien »</em>. L&apos;ancien lien conservera toutes ses informations d&apos;origine intactes.
-                    </p>
-                  </div>
-                </div>
-              )}
-
               <div className="flex items-center gap-2 justify-end flex-wrap">
                 <button
                   type="button"
@@ -1113,37 +1168,28 @@ function AdminPacks() {
                   Annuler
                 </button>
 
-                {editingId && isEditingModifier ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleSave(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition cursor-pointer"
-                      title="Écrase ce lien spécifique (correction d'erreur avant envoi)"
-                    >
-                      <Pencil className="h-3.5 w-3.5 text-slate-500" />
-                      Mettre à jour ce lien existant
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSave(false)}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-xs transition cursor-pointer"
-                      title="Enregistre comme un nouveau pack avec son propre lien unique"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Enregistrer comme NOUVEAU lien (Recommandé)
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSave(!!editingId)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-500 text-zinc-950 hover:bg-amber-400 shadow-xs transition cursor-pointer"
-                  >
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer ${
+                    isEditingModifier
+                      ? "bg-blue-600 text-white hover:bg-blue-700"
+                      : "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                  }`}
+                >
+                  {isEditingModifier ? (
+                    <Sparkles className="h-4 w-4" />
+                  ) : (
                     <Check className="h-4 w-4" />
-                    {editingId ? "Mettre à jour le forfait" : "Créer le forfait"}
-                  </button>
-                )}
+                  )}
+                  {isEditingModifier
+                    ? editingId
+                      ? "Enregistrer & générer un nouveau lien"
+                      : "Créer le Modifier Pack"
+                    : editingId
+                      ? "Mettre à jour le forfait"
+                      : "Créer le forfait"}
+                </button>
               </div>
             </div>
           </div>

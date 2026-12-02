@@ -24,6 +24,8 @@ import {
   getActivePacks,
   getPackById,
   isModifierPack,
+  decodeModifierPackSnapshot,
+  applyModifierPackSnapshot,
   addBooking,
   getCollaboratorByCode,
   getRememberedReferral,
@@ -145,15 +147,20 @@ function BookPage() {
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
         const packId = params.get("packId");
+        const offerToken = params.get("offer");
         if (packId) {
           getPackById(packId).then((p) => {
             if (p) {
-              setSelected(p);
-              const count = packGuestCount(p);
+              const snapshot = decodeModifierPackSnapshot(offerToken);
+              const resolved = snapshot ? applyModifierPackSnapshot(p, snapshot) : p;
+              setSelected(resolved);
+              const count = packGuestCount(resolved);
               setForm((f) => ({
                 ...f,
                 guests: Array.from({ length: count }, () => ({ firstName: "", lastName: "" })),
-                departure: f.departure ? constrainPackDepartureDate(f.arrival, f.departure, p) : "",
+                departure: f.departure
+                  ? constrainPackDepartureDate(f.arrival, f.departure, resolved)
+                  : "",
               }));
             }
           });
@@ -360,10 +367,13 @@ function BookPage() {
     setSubmitting(true);
     setError("");
 
-    const refCode = getRememberedReferral();
+    const explicitRef =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") : null;
+    const refCode = isModifierPack(selected) ? explicitRef : getRememberedReferral();
     const collaborator = refCode
       ? await getCollaboratorByCode(refCode).catch(() => undefined)
       : undefined;
+    const selectedUnit = packPriceFor(selected, collaborator);
     const customerName = form.guests
       .map((g) => `${g.firstName.trim()} ${g.lastName.trim()}`)
       .join(" & ");
@@ -394,6 +404,8 @@ function BookPage() {
         discountCode: finalDiscount?.code ?? null,
         discountAmount: finalDiscountAmt,
         discountCodeId: finalDiscount?.id ?? null,
+        unitPrice: selectedUnit.amount,
+        priceCurrency: selectedUnit.currency,
       });
     } catch (dbErr) {
       if (isDuplicateBookingEmailError(dbErr)) {

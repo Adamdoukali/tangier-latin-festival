@@ -292,6 +292,7 @@ function AdminTourismPage() {
     const partnerCommissions = active
       .filter((b) => !!b.collaboratorId)
       .reduce((sum, b) => sum + (b.numPeople || 1) * 5, 0);
+    const netRevenue = totalRevenue - partnerCommissions;
 
     return {
       totalGuests,
@@ -300,6 +301,7 @@ function AdminTourismPage() {
       chefchaouenGuests,
       totalRevenue,
       partnerCommissions,
+      netRevenue,
     };
   }, [tourismBookings]);
 
@@ -478,11 +480,10 @@ function AdminTourismPage() {
 
           <button
             onClick={() => copy("public-link", `${window.location.origin}/book-tourism`)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer border shadow-xs ${
-              copiedId === "public-link"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer border shadow-xs ${copiedId === "public-link"
                 ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                 : "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
-            }`}
+              }`}
           >
             {copiedId === "public-link" ? (
               <Check className="h-3.5 w-3.5" />
@@ -568,13 +569,15 @@ function AdminTourismPage() {
 
         <div className="rounded-xl border border-slate-200/80 border-l-4 border-l-emerald-600 bg-white p-4 shadow-xs hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-medium text-slate-500">Revenu total</span>
+            <span className="text-xs font-medium text-slate-500">Revenu total net</span>
             <TrendingUp className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-2 text-2xl font-semibold tabular-nums text-emerald-700">
-            {stats.totalRevenue} €
+            {stats.netRevenue} €
           </p>
-          <span className="text-[11px] text-slate-500">Ventes excursions</span>
+          <span className="text-[11px] text-slate-500">
+            {stats.totalRevenue} € brut − {stats.partnerCommissions} € comm.
+          </span>
         </div>
       </div>
 
@@ -588,9 +591,8 @@ function AdminTourismPage() {
           return (
             <div
               key={t.id}
-              className={`rounded-xl border bg-white p-4 shadow-xs flex flex-col justify-between ${
-                activeTab === t.id ? "border-slate-700 ring-1 ring-slate-700" : "border-slate-200/80"
-              }`}
+              className={`rounded-xl border bg-white p-4 shadow-xs flex flex-col justify-between ${activeTab === t.id ? "border-slate-700 ring-1 ring-slate-700" : "border-slate-200/80"
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -653,11 +655,10 @@ function AdminTourismPage() {
           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg w-full md:w-auto overflow-x-auto">
             <button
               onClick={() => setActiveTab("all")}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition cursor-pointer shrink-0 ${
-                activeTab === "all"
+              className={`px-3 py-1 rounded-md text-xs font-medium transition cursor-pointer shrink-0 ${activeTab === "all"
                   ? "bg-white text-slate-900 shadow-xs font-semibold"
                   : "text-slate-600 hover:text-slate-900"
-              }`}
+                }`}
             >
               Toutes les excursions ({tourismBookings.length})
             </button>
@@ -667,11 +668,10 @@ function AdminTourismPage() {
                 <button
                   key={t.id}
                   onClick={() => setActiveTab(t.id)}
-                  className={`px-3 py-1 rounded-md text-xs font-medium transition cursor-pointer shrink-0 ${
-                    activeTab === t.id
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition cursor-pointer shrink-0 ${activeTab === t.id
                       ? "bg-white text-slate-900 shadow-xs font-semibold"
                       : "text-slate-600 hover:text-slate-900"
-                  }`}
+                    }`}
                 >
                   {t.shortName} ({tabCount})
                 </button>
@@ -725,188 +725,187 @@ function AdminTourismPage() {
             <TopHorizontalScrollbar targetRef={tableContainerRef} label="Défilement excursions" />
             <div ref={tableContainerRef} className="overflow-x-auto rounded-b-xl">
               <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200/80 bg-slate-50/75 text-slate-500">
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Billet / client principal</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Excursion / date</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Pax</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Tous les participants</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Contact et chambre</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Source / partenaire</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Total</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Statut</th>
-                  <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 font-normal">
-                {filteredBookings.map((b) => {
-                  const tour = TOURS.find((t) => t.id === getTourId(b)) || TOURS[0];
-                  const guests = parseGuests(b);
-                  const collab = collaborators.find((c) => c.id === b.collaboratorId);
-                  const cost = (b.numPeople || 1) * tour.pricePerPerson;
+                <thead>
+                  <tr className="border-b border-slate-200/80 bg-slate-50/75 text-slate-500">
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Billet / client principal</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Excursion / date</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Pax</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Tous les participants</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Contact et chambre</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500">Source / partenaire</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Total</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-center">Statut</th>
+                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 font-normal">
+                  {filteredBookings.map((b) => {
+                    const tour = TOURS.find((t) => t.id === getTourId(b)) || TOURS[0];
+                    const guests = parseGuests(b);
+                    const collab = collaborators.find((c) => c.id === b.collaboratorId);
+                    const cost = (b.numPeople || 1) * tour.pricePerPerson;
 
-                  // Find linked festival booking
-                  const linkedFest = festivalBookings.find((fb) => {
-                    if (b.notes?.includes(fb.ticketCode)) return true;
-                    const fbPhone = (fb.phone || "").replace(/\D/g, "");
-                    const bPhone = (b.phone || "").replace(/\D/g, "");
-                    if (
-                      fbPhone.length >= 6 &&
-                      bPhone.length >= 6 &&
-                      (fbPhone.endsWith(bPhone.slice(-8)) || bPhone.endsWith(fbPhone.slice(-8)))
-                    )
-                      return true;
-                    if (fb.email && b.email && fb.email.toLowerCase() === b.email.toLowerCase())
-                      return true;
-                    return false;
-                  });
+                    // Find linked festival booking
+                    const linkedFest = festivalBookings.find((fb) => {
+                      if (b.notes?.includes(fb.ticketCode)) return true;
+                      const fbPhone = (fb.phone || "").replace(/\D/g, "");
+                      const bPhone = (b.phone || "").replace(/\D/g, "");
+                      if (
+                        fbPhone.length >= 6 &&
+                        bPhone.length >= 6 &&
+                        (fbPhone.endsWith(bPhone.slice(-8)) || bPhone.endsWith(fbPhone.slice(-8)))
+                      )
+                        return true;
+                      if (fb.email && b.email && fb.email.toLowerCase() === b.email.toLowerCase())
+                        return true;
+                      return false;
+                    });
 
-                  return (
-                    <tr key={b.id} className="hover:bg-blue-50/30 transition">
-                      {/* Ticket Code & Lead */}
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <a
-                            href={ticketUrl(b.ticketCode)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-mono text-blue-700 font-bold hover:underline"
-                          >
-                            {b.ticketCode}
-                          </a>
-                        </div>
-                        <p className="font-bold text-gray-900 mt-0.5">{b.customerName}</p>
-                        <span className="text-[10px] text-gray-400">
-                          {new Date(b.createdAt).toLocaleDateString("fr-FR")}
-                        </span>
-                        {linkedFest && (
-                          <div className="mt-1">
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold"
-                              title={`Lié à la réservation du festival : ${linkedFest.customerName} (${linkedFest.packName})`}
+                    return (
+                      <tr key={b.id} className="hover:bg-blue-50/30 transition">
+                        {/* Ticket Code & Lead */}
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={ticketUrl(b.ticketCode)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-blue-700 font-bold hover:underline"
                             >
-                              <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
-                              <span>Pass #{linkedFest.ticketCode}</span>
-                            </span>
+                              {b.ticketCode}
+                            </a>
                           </div>
-                        )}
-                      </td>
-
-                      {/* Excursion & Date */}
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-900">
-                          {tour.name}
-                        </span>
-                        <p className="text-[11px] text-gray-600 font-medium mt-1">{tour.date}</p>
-                        <p className="text-[10px] text-gray-400">{tour.time}</p>
-                      </td>
-
-                      {/* Pax */}
-                      <td className="px-4 py-3 text-center">
-                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-100 font-display font-bold text-slate-800 text-xs">
-                          {b.numPeople || 1}
-                        </span>
-                      </td>
-
-                      {/* Tous les participants */}
-                      <td className="px-4 py-3 max-w-[200px]">
-                        {guests.length > 0 ? (
-                          <div className="space-y-0.5">
-                            {guests.map((gName, idx) => (
-                              <p key={idx} className="text-gray-800 font-medium truncate">
-                                • {gName}
-                              </p>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-gray-400 italic">Aucun nom renseigné</span>
-                        )}
-                        {b.notes && (
-                          <p className="mt-1 text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60 line-clamp-2">
-                            {b.notes}
-                          </p>
-                        )}
-                      </td>
-
-                      {/* Contact & Room */}
-                      <td className="px-4 py-3">
-                        <p className="text-gray-700 truncate">{b.email}</p>
-                        <div className="flex items-center gap-1 mt-0.5 text-gray-600">
-                          <Phone className="h-3 w-3 text-gray-400" />
-                          <span>{b.phone}</span>
-                        </div>
-                        {b.roomNumber && (
-                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                            Chambre : {b.roomNumber}
+                          <p className="font-bold text-gray-900 mt-0.5">{b.customerName}</p>
+                          <span className="text-[10px] text-gray-400">
+                            {new Date(b.createdAt).toLocaleDateString("fr-FR")}
                           </span>
-                        )}
-                      </td>
+                          {linkedFest && (
+                            <div className="mt-1">
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold"
+                                title={`Lié à la réservation du festival : ${linkedFest.customerName} (${linkedFest.packName})`}
+                              >
+                                <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
+                                <span>Pass #{linkedFest.ticketCode}</span>
+                              </span>
+                            </div>
+                          )}
+                        </td>
 
-                      {/* Source / partenaire */}
-                      <td className="px-4 py-3">
-                        {collab ? (
-                          <div>
-                            <span className="font-bold text-gray-800">{collab.name}</span>
-                            <span className="block text-[10px] font-mono text-blue-600">
-                              {collab.code}
-                            </span>
+                        {/* Excursion & Date */}
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-900">
+                            {tour.name}
+                          </span>
+                          <p className="text-[11px] text-gray-600 font-medium mt-1">{tour.date}</p>
+                          <p className="text-[10px] text-gray-400">{tour.time}</p>
+                        </td>
+
+                        {/* Pax */}
+                        <td className="px-4 py-3 text-center">
+                          <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-100 font-display font-bold text-slate-800 text-xs">
+                            {b.numPeople || 1}
+                          </span>
+                        </td>
+
+                        {/* Tous les participants */}
+                        <td className="px-4 py-3 max-w-[200px]">
+                          {guests.length > 0 ? (
+                            <div className="space-y-0.5">
+                              {guests.map((gName, idx) => (
+                                <p key={idx} className="text-gray-800 font-medium truncate">
+                                  • {gName}
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-gray-400 italic">Aucun nom renseigné</span>
+                          )}
+                          {b.notes && (
+                            <p className="mt-1 text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60 line-clamp-2">
+                              {b.notes}
+                            </p>
+                          )}
+                        </td>
+
+                        {/* Contact & Room */}
+                        <td className="px-4 py-3">
+                          <p className="text-gray-700 truncate">{b.email}</p>
+                          <div className="flex items-center gap-1 mt-0.5 text-gray-600">
+                            <Phone className="h-3 w-3 text-gray-400" />
+                            <span>{b.phone}</span>
                           </div>
-                        ) : (
-                          <span className="text-gray-400">Site web direct</span>
-                        )}
-                      </td>
+                          {b.roomNumber && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                              Chambre : {b.roomNumber}
+                            </span>
+                          )}
+                        </td>
 
-                      {/* Price Total */}
-                      <td className="px-4 py-3 text-center">
-                        <span className="font-display font-extrabold text-blue-700 text-sm">
-                          {cost} €
-                        </span>
-                      </td>
+                        {/* Source / partenaire */}
+                        <td className="px-4 py-3">
+                          {collab ? (
+                            <div>
+                              <span className="font-bold text-gray-800">{collab.name}</span>
+                              <span className="block text-[10px] font-mono text-blue-600">
+                                {collab.code}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-gray-400">Site web direct</span>
+                          )}
+                        </td>
 
-                      {/* Status */}
-                      <td className="px-4 py-3 text-center">
-                        <select
-                          value={b.status}
-                          onChange={(e) =>
-                            handleStatusChange(b.id, e.target.value as BookingStatus)
-                          }
-                          className={`appearance-none rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border cursor-pointer focus:outline-none ${
-                            statusBadges[b.status] || statusBadges.pending
-                          }`}
-                        >
-                          <option value="pending">En attente</option>
-                          <option value="confirmed">Confirmé</option>
-                          <option value="checked-in">Arrivé</option>
-                          <option value="declined">Refusé</option>
-                        </select>
-                      </td>
+                        {/* Price Total */}
+                        <td className="px-4 py-3 text-center">
+                          <span className="font-display font-extrabold text-blue-700 text-sm">
+                            {cost} €
+                          </span>
+                        </td>
 
-                      {/* Actions */}
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => openEdit(b)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                            title="Modifier la réservation d’excursion"
+                        {/* Status */}
+                        <td className="px-4 py-3 text-center">
+                          <select
+                            value={b.status}
+                            onChange={(e) =>
+                              handleStatusChange(b.id, e.target.value as BookingStatus)
+                            }
+                            className={`appearance-none rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border cursor-pointer focus:outline-none ${statusBadges[b.status] || statusBadges.pending
+                              }`}
                           >
-                            <Edit2 className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={() => setDeletingId(b.id)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-                            title="Supprimer la réservation"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            <option value="pending">En attente</option>
+                            <option value="confirmed">Confirmé</option>
+                            <option value="checked-in">Arrivé</option>
+                            <option value="declined">Refusé</option>
+                          </select>
+                        </td>
+
+                        {/* Actions */}
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => openEdit(b)}
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                              title="Modifier la réservation d’excursion"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => setDeletingId(b.id)}
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                              title="Supprimer la réservation"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
         )}
       </div>
 
